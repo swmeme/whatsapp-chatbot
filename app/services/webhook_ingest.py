@@ -11,9 +11,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import WebhookEvent
 from app.db.queue import enqueue
-from app.domain.whatsapp import InboundMessage, MessageStatus, WhatsAppWebhook, parse_timestamp
+from app.domain.whatsapp import (
+    Contact,
+    InboundMessage,
+    MessageStatus,
+    WhatsAppWebhook,
+    parse_timestamp,
+)
 from app.services.business_config import BusinessRegistry
 from app.services.conversations import touch_inbound
+from app.services.messages import record_inbound
 
 logger = structlog.get_logger(__name__)
 
@@ -94,11 +101,19 @@ async def ingest_webhook(
                 if job is not None:
                     result.queued += 1
 
-                await touch_inbound(
+                conversation = await touch_inbound(
                     session,
                     business_slug=business.slug,
                     wa_id=message.from_,
                     occurred_at=parse_timestamp(message.timestamp),
+                    customer_name=_contact_name(change.value.contacts, message.from_),
+                )
+                await record_inbound(
+                    session,
+                    business_slug=business.slug,
+                    conversation_id=conversation.id,
+                    wa_message_id=message.id,
+                    content=_message_content(message),
                 )
 
             for status in change.value.statuses:
@@ -133,3 +148,18 @@ async def ingest_webhook(
         unrouted=result.unrouted,
     )
     return result
+
+
+def _contact_name(contacts: list[Contact], wa_id: str) -> str | None:
+    for contact in contacts:
+        if contact.wa_id == wa_id and contact.profile and contact.profile.name:
+            return contact.profile.name.strip() or None
+    return None
+
+
+def _message_content(message: InboundMessage) -> str:
+    if message.type == "text" and message.text is not None:
+        body = message.text.body.strip()
+        if body:
+            return body
+    return f"[mensagem do tipo {message.type} recebida; conteúdo não suportado]"

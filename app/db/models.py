@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import (
     JSON,
     DateTime,
+    ForeignKey,
     Index,
     Integer,
     String,
@@ -65,7 +66,9 @@ class Conversation(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
     wa_id: Mapped[str] = mapped_column(String(20), nullable=False)
+    customer_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
     state: Mapped[str] = mapped_column(String(20), default="bot", nullable=False)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -102,6 +105,39 @@ class Job(Base):
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class Message(Base):
+    """Conversation history. Only user/assistant text is kept for the LLM."""
+
+    __tablename__ = "messages"
+    __table_args__ = (
+        UniqueConstraint(
+            "business_slug",
+            "wa_message_id",
+            name="uq_messages_business_wa_message_id",
+        ),
+        Index(
+            "ix_messages_conversation_created",
+            "business_slug",
+            "conversation_id",
+            "created_at",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    conversation_id: Mapped[int] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    wa_message_id: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    direction: Mapped[str] = mapped_column(String(10), nullable=False)
+    role: Mapped[str] = mapped_column(String(10), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
     )
 
 

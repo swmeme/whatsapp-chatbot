@@ -166,6 +166,61 @@ O token de acesso é global nesta fase (`WHATSAPP_ACCESS_TOKEN`). Para o SaaS
 multi-tenant, a evolução natural é guardar credenciais por negócio no banco, cifradas,
 com rotação — o worker já resolve o `phone_number_id` pelo YAML do negócio.
 
+## Agente e ferramentas
+
+O worker também processa as mensagens recebidas. O agente usa tool calling e só responde
+com dados reais do YAML, do banco e da agenda.
+
+Configuração do LLM:
+
+```env
+LLM_API_KEY=...
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini
+LLM_MAX_TOKENS=600
+LLM_MAX_TOOL_ROUNDS=4
+LLM_HISTORY_MESSAGES=20
+```
+
+O cliente é compatível com a API da OpenAI; para DeepInfra ou outro provedor compatível,
+basta trocar `LLM_BASE_URL`, `LLM_MODEL` e a chave. Sem chave configurada, jobs de entrada
+falham com `llm_not_configured` — o worker continua enviando o que já está na fila.
+
+Ferramentas disponíveis:
+
+- `list_services`;
+- `list_availability`;
+- `list_my_appointments`;
+- `book_appointment`;
+- `reschedule_appointment`;
+- `cancel_appointment`;
+- `transfer_to_human`.
+
+Garantias:
+
+- o `wa_id` do cliente vem do contexto, nunca do LLM;
+- remarcar/cancelar só funciona para agendamento do próprio cliente;
+- confirmação só depois do retorno de sucesso da ferramenta;
+- data e hora calculadas pelo servidor;
+- máximo de 3 opções de horário por resposta;
+- memória limitada às últimas `LLM_HISTORY_MESSAGES` mensagens; o campo `summary` fica
+  reservado para o resumo automático da próxima etapa;
+- texto do cliente é tratado como dado, não como instrução (defesa contra prompt
+  injection).
+
+### Handoff e alerta ao dono
+
+Quando o agente chama `transfer_to_human`:
+
+1. a conversa passa para o estado `human` e o bot para de responder;
+2. o cliente recebe `handoff_message`;
+3. o dono recebe um alerta.
+
+Se `owner_alert_template` estiver configurado, o alerta usa esse template com **quatro
+parâmetros de corpo**, nesta ordem: nome do negócio, nome do cliente, motivo e WhatsApp do
+cliente. O template precisa estar aprovado na Meta. Sem template, o worker tenta enviar
+texto livre ao dono, o que só funciona se a janela de 24h do dono estiver aberta.
+
 ## Docker Compose
 
 ```bash
@@ -194,9 +249,9 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Persistência, fila e webhook idempotente do WhatsApp
 - [x] Worker de envio, janela de 24h, retry/backoff e dead-letter
 - [x] Google Calendar e agendamentos
-- [ ] Agente e processamento de mensagens recebidas
-- [ ] Memória, transferência humana e alertas ao dono
-- [ ] Limites de custo, antispam e LGPD
+- [x] Agente, ferramentas e processamento de mensagens recebidas
+- [x] Memória por janela, transferência humana e alerta ao dono
+- [ ] Resumo de conversa, limites de custo, antispam e LGPD
 - [ ] Simulador, deploy e documentação final
 - [ ] Dashboard web responsivo (fase 2)
 - [ ] SaaS self-service com login e cobrança (fase 3)

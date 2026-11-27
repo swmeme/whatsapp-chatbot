@@ -2,8 +2,29 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
+from app.agent.llm import LLMResponse
 from app.domain.calendar import CalendarError, CalendarEvent, CalendarEventInput
+
+
+class FakeLLM:
+    """Scripted LLM client for agent and worker tests."""
+
+    def __init__(self, responses: list[LLMResponse]) -> None:
+        self.responses = list(responses)
+        self.calls: list[dict[str, Any]] = []
+
+    async def complete(
+        self,
+        *,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> LLMResponse:
+        self.calls.append({"messages": [dict(message) for message in messages], "tools": tools})
+        if not self.responses:
+            raise AssertionError("FakeLLM has no scripted responses left")
+        return self.responses.pop(0)
 
 
 class FakeCalendar:

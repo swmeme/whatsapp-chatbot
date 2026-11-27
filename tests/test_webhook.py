@@ -13,7 +13,7 @@ from tests.conftest import (
     post_json,
 )
 
-from app.db.models import Conversation, Job, WebhookEvent
+from app.db.models import Conversation, Job, Message, WebhookEvent
 
 
 async def _counts(
@@ -81,7 +81,14 @@ async def test_message_is_stored_and_queued(
     assert conversation is not None
     assert conversation.business_slug == "barbearia-do-joao"
     assert conversation.wa_id == "5511999999999"
+    assert conversation.customer_name == "Ana"
     assert conversation.last_inbound_at is not None
+
+    async with session_factory() as session:
+        message = await session.scalar(select(Message))
+    assert message is not None
+    assert message.direction == "inbound"
+    assert message.content == "Olá"
 
 
 async def test_duplicate_delivery_is_ignored(

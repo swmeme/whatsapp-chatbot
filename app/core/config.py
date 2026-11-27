@@ -44,6 +44,15 @@ class Settings(BaseSettings):
     google_service_account_file: Path | None = None
     google_calendar_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
 
+    llm_api_key: SecretStr | None = None
+    llm_base_url: str = "https://api.openai.com/v1"
+    llm_model: str = "gpt-4.1-mini"
+    llm_temperature: float = Field(default=0.2, ge=0, le=2)
+    llm_max_tokens: int = Field(default=600, ge=64, le=4096)
+    llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
+    llm_max_tool_rounds: int = Field(default=4, ge=1, le=10)
+    llm_history_messages: int = Field(default=20, ge=2, le=100)
+
 
 @lru_cache
 def get_settings() -> Settings:

@@ -1,4 +1,4 @@
-"""Background worker that drains the outbound WhatsApp queue."""
+"""Background worker: inbound messages through the agent, outbound through Meta."""
 
 from __future__ import annotations
 
@@ -12,18 +12,36 @@ import structlog
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent.agent import Agent
+from app.agent.llm import LLMClient, LLMError, build_llm
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
+from app.db.models import Conversation, Job
 from app.db.queue import claim_next, mark_done, mark_failed
 from app.db.session import dispose_engines, get_sessionmaker
+from app.domain.business import BusinessConfig
+from app.domain.calendar import CalendarGateway
+from app.domain.whatsapp import InboundMessage, parse_timestamp
 from app.services.business_config import BusinessRegistry
-from app.services.conversations import get_conversation, window_is_open
+from app.services.conversations import (
+    BOT_STATE,
+    HUMAN_STATE,
+    get_conversation,
+    touch_inbound,
+    window_is_open,
+)
+from app.services.google_calendar import build_google_calendar
+from app.services.messages import record_outbound
 from app.services.outbox import (
     OUTBOUND_MESSAGE_JOB,
     OutboundJobPayload,
+    TemplateOutbound,
     TextOutbound,
+    WindowClosedError,
     build_graph_payload,
+    enqueue_outbound,
 )
+from app.services.webhook_ingest import INBOUND_MESSAGE_JOB
 from app.services.whatsapp_client import WhatsAppClient, WhatsAppError
 
 logger = structlog.get_logger(__name__)
@@ -47,38 +65,47 @@ class Worker:
         registry: BusinessRegistry,
         session_factory: async_sessionmaker[AsyncSession],
         sender: WhatsAppSender,
+        llm: LLMClient | None = None,
+        calendar: CalendarGateway | None = None,
         worker_id: str = "worker-1",
     ) -> None:
         self._settings = settings
         self._registry = registry
         self._session_factory = session_factory
         self._sender = sender
+        self._llm = llm
+        self._calendar = calendar
         self._worker_id = worker_id
 
     async def run_once(self) -> bool:
-        """Claim and process at most one job. Returns False when the queue is empty."""
+        """Process at most one job, prioritizing outbound replies."""
 
-        async with self._session_factory() as session:
-            job = await claim_next(
-                session,
-                worker_id=self._worker_id,
-                kinds=(OUTBOUND_MESSAGE_JOB,),
-                lock_timeout=timedelta(seconds=self._settings.worker_lock_timeout_seconds),
-            )
-            if job is None:
-                return False
-
-            try:
-                await self._handle(session, job)
-            except Exception:
-                logger.exception("worker_job_crashed", job_id=job.id)
-                await mark_failed(
+        for kind in (OUTBOUND_MESSAGE_JOB, INBOUND_MESSAGE_JOB):
+            async with self._session_factory() as session:
+                job = await claim_next(
                     session,
-                    job,
-                    error="unexpected worker error",
-                    retry_in=self._retry_delay(job),
+                    worker_id=self._worker_id,
+                    kinds=(kind,),
+                    lock_timeout=timedelta(seconds=self._settings.worker_lock_timeout_seconds),
                 )
-            return True
+                if job is None:
+                    continue
+
+                try:
+                    if job.kind == OUTBOUND_MESSAGE_JOB:
+                        await self._handle_outbound(session, job)
+                    else:
+                        await self._handle_inbound(session, job)
+                except Exception:
+                    logger.exception("worker_job_crashed", job_id=job.id, kind=job.kind)
+                    await mark_failed(
+                        session,
+                        job,
+                        error="unexpected worker error",
+                        retry_in=self._retry_delay(job),
+                    )
+                return True
+        return False
 
     async def run_forever(self, stop: asyncio.Event) -> None:
         logger.info("worker_started", worker_id=self._worker_id)
@@ -98,12 +125,10 @@ class Worker:
                 except TimeoutError:
                     continue
 
-    async def _handle(self, session: AsyncSession, job: Any) -> None:
-        try:
-            business = self._registry.get(job.business_slug)
-        except Exception:
+    async def _handle_outbound(self, session: AsyncSession, job: Job) -> None:
+        business = self._business(job)
+        if business is None:
             await mark_failed(session, job, error="unknown_business")
-            logger.error("worker_unknown_business", job_id=job.id, business_slug=job.business_slug)
             return
 
         try:
@@ -126,7 +151,9 @@ class Worker:
             ):
                 await mark_failed(session, job, error="window_closed")
                 logger.warning(
-                    "worker_window_closed", job_id=job.id, business_slug=job.business_slug
+                    "worker_window_closed",
+                    job_id=job.id,
+                    business_slug=job.business_slug,
                 )
                 return
 
@@ -170,6 +197,18 @@ class Worker:
             logger.exception("worker_send_crashed", job_id=job.id)
             return
 
+        if isinstance(payload.message, TextOutbound):
+            try:
+                await record_outbound(
+                    session,
+                    business_slug=job.business_slug,
+                    wa_id=payload.wa_id,
+                    wa_message_id=message_id,
+                    content=payload.message.body,
+                )
+            except Exception:
+                logger.exception("worker_history_store_failed", job_id=job.id)
+
         await mark_done(session, job)
         logger.info(
             "worker_message_sent",
@@ -178,10 +217,233 @@ class Worker:
             provider_message_id=message_id,
         )
 
-    def _retry_delay(self, job: Any) -> timedelta:
+    async def _handle_inbound(self, session: AsyncSession, job: Job) -> None:
+        business = self._business(job)
+        if business is None:
+            await mark_failed(session, job, error="unknown_business")
+            return
+
+        try:
+            message = InboundMessage.model_validate(job.payload.get("message", {}))
+        except (ValidationError, AttributeError):
+            await mark_failed(session, job, error="invalid_inbound_payload")
+            logger.error("worker_invalid_inbound", job_id=job.id)
+            return
+
+        conversation = await get_conversation(
+            session,
+            business_slug=job.business_slug,
+            wa_id=message.from_,
+        )
+        if conversation is None:
+            conversation = await touch_inbound(
+                session,
+                business_slug=job.business_slug,
+                wa_id=message.from_,
+                occurred_at=parse_timestamp(message.timestamp),
+            )
+
+        if conversation.state != BOT_STATE:
+            await mark_done(session, job)
+            logger.info(
+                "worker_inbound_ignored_state",
+                job_id=job.id,
+                business_slug=job.business_slug,
+                state=conversation.state,
+            )
+            return
+
+        text = _message_text(message)
+        if text is None:
+            await self._handoff(
+                session,
+                business,
+                conversation,
+                job,
+                message,
+                reason="tipo de mensagem não suportado",
+            )
+            return
+
+        if self._llm is None:
+            await mark_failed(session, job, error="llm_not_configured")
+            logger.error("worker_missing_llm", job_id=job.id)
+            return
+
+        agent = Agent(llm=self._llm, settings=self._settings)
+        try:
+            result = await agent.run(
+                session=session,
+                calendar=self._calendar,
+                business=business,
+                conversation=conversation,
+                wa_id=message.from_,
+                user_text=text,
+            )
+        except LLMError as exc:
+            retryable = exc.retryable and job.attempts < self._settings.worker_max_attempts
+            await mark_failed(
+                session,
+                job,
+                error="llm_error",
+                retry_in=self._retry_delay(job) if retryable else None,
+            )
+            logger.warning(
+                "worker_llm_error",
+                job_id=job.id,
+                business_slug=job.business_slug,
+                retryable=retryable,
+            )
+            return
+
+        if result.handoff_reason is not None:
+            await self._handoff(
+                session,
+                business,
+                conversation,
+                job,
+                message,
+                reason=result.handoff_reason,
+            )
+            return
+
+        if result.reply:
+            try:
+                await enqueue_outbound(
+                    session,
+                    business_slug=job.business_slug,
+                    wa_id=message.from_,
+                    message=TextOutbound(body=result.reply),
+                    dedupe_key=f"reply:{message.id}",
+                )
+            except WindowClosedError:
+                await mark_failed(session, job, error="window_closed")
+                logger.warning(
+                    "worker_reply_window_closed",
+                    job_id=job.id,
+                    business_slug=job.business_slug,
+                )
+                return
+
+        await mark_done(session, job)
+        logger.info(
+            "worker_inbound_processed",
+            job_id=job.id,
+            business_slug=job.business_slug,
+            handoff=False,
+        )
+
+    async def _handoff(
+        self,
+        session: AsyncSession,
+        business: BusinessConfig,
+        conversation: Conversation,
+        job: Job,
+        message: InboundMessage,
+        *,
+        reason: str,
+    ) -> None:
+        conversation.state = HUMAN_STATE
+        try:
+            await enqueue_outbound(
+                session,
+                business_slug=business.slug,
+                wa_id=message.from_,
+                message=TextOutbound(body=business.handoff_message),
+                dedupe_key=f"handoff:{message.id}",
+            )
+        except WindowClosedError:
+            logger.warning(
+                "worker_handoff_window_closed",
+                job_id=job.id,
+                business_slug=business.slug,
+            )
+
+        await self._owner_alert(session, business, conversation, message, reason)
+        await mark_done(session, job)
+        logger.info(
+            "worker_handoff",
+            job_id=job.id,
+            business_slug=business.slug,
+        )
+
+    async def _owner_alert(
+        self,
+        session: AsyncSession,
+        business: BusinessConfig,
+        conversation: Conversation,
+        message: InboundMessage,
+        reason: str,
+    ) -> None:
+        customer_name = conversation.customer_name or "Cliente"
+        if business.owner_alert_template:
+            template = TemplateOutbound(
+                name=business.owner_alert_template,
+                language="pt_BR",
+                components=[
+                    {
+                        "type": "body",
+                        "parameters": [
+                            {"type": "text", "text": business.display_name},
+                            {"type": "text", "text": customer_name},
+                            {"type": "text", "text": reason[:500]},
+                            {"type": "text", "text": message.from_},
+                        ],
+                    }
+                ],
+            )
+            try:
+                await enqueue_outbound(
+                    session,
+                    business_slug=business.slug,
+                    wa_id=business.owner_wa_id,
+                    message=template,
+                    dedupe_key=f"owner-alert:{message.id}",
+                )
+            except Exception:
+                logger.exception("worker_owner_alert_failed", business_slug=business.slug)
+            return
+
+        body = (
+            f"Atendimento humano necessário na {business.display_name}. "
+            f"Cliente: {customer_name}. Motivo: {reason}. WhatsApp: {message.from_}."
+        )
+        try:
+            await enqueue_outbound(
+                session,
+                business_slug=business.slug,
+                wa_id=business.owner_wa_id,
+                message=TextOutbound(body=body),
+                dedupe_key=f"owner-alert:{message.id}",
+            )
+        except WindowClosedError:
+            logger.warning(
+                "worker_owner_alert_without_template",
+                business_slug=business.slug,
+            )
+
+    def _business(self, job: Job) -> BusinessConfig | None:
+        try:
+            return self._registry.get(job.business_slug)
+        except Exception:
+            logger.error(
+                "worker_unknown_business",
+                job_id=job.id,
+                business_slug=job.business_slug,
+            )
+            return None
+
+    def _retry_delay(self, job: Job) -> timedelta:
         exponent = max(job.attempts - 1, 0)
         seconds = min(self._settings.worker_backoff_seconds * (2**exponent), 3600.0)
         return timedelta(seconds=seconds)
+
+
+def _message_text(message: InboundMessage) -> str | None:
+    if message.type == "text" and message.text is not None:
+        body = message.text.body.strip()
+        return body or None
+    return None
 
 
 async def main() -> None:
@@ -193,11 +455,15 @@ async def main() -> None:
         api_version=settings.whatsapp_api_version,
         timeout_seconds=settings.whatsapp_timeout_seconds,
     )
+    llm = build_llm(settings)
+    calendar = build_google_calendar(settings)
     worker = Worker(
         settings=settings,
         registry=BusinessRegistry(settings.business_config_dir),
         session_factory=get_sessionmaker(settings),
         sender=sender,
+        llm=llm,
+        calendar=calendar,
     )
 
     stop = asyncio.Event()
@@ -210,6 +476,10 @@ async def main() -> None:
         await worker.run_forever(stop)
     finally:
         await sender.close()
+        if llm is not None:
+            await llm.close()
+        if calendar is not None:
+            await calendar.close()
         await dispose_engines()
         logger.info("worker_stopped")
 

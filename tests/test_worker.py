@@ -7,11 +7,15 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from tests.fakes import FakeLLM
 
+from app.agent.llm import LLMResponse, ToolCall
 from app.core.config import Settings
-from app.db.models import Conversation, Job
+from app.db.models import Conversation, Job, Message
+from app.db.queue import enqueue
 from app.services.business_config import BusinessRegistry
 from app.services.outbox import TextOutbound, enqueue_outbound
+from app.services.webhook_ingest import INBOUND_MESSAGE_JOB
 from app.services.whatsapp_client import WhatsAppError
 from app.worker import Worker
 
@@ -61,27 +65,61 @@ def _worker(
     settings: Settings,
     session_factory: async_sessionmaker[AsyncSession],
     sender: FakeSender,
+    *,
+    llm: FakeLLM | None = None,
 ) -> Worker:
     return Worker(
         settings=settings,
         registry=BusinessRegistry(settings.business_config_dir),
         session_factory=session_factory,
         sender=sender,
+        llm=llm,
     )
 
 
 async def _add_conversation(
     factory: async_sessionmaker[AsyncSession],
     last_inbound_at: datetime,
+    *,
+    state: str = "bot",
+    customer_name: str | None = None,
 ) -> None:
     async with factory() as session:
         session.add(
             Conversation(
                 business_slug=BUSINESS,
                 wa_id=WA_ID,
-                state="bot",
+                state=state,
+                customer_name=customer_name,
                 last_inbound_at=last_inbound_at,
             )
+        )
+        await session.commit()
+
+
+async def _enqueue_inbound(
+    factory: async_sessionmaker[AsyncSession],
+    *,
+    message_id: str = "wamid.in.1",
+    message_type: str = "text",
+    body: str = "Olá!",
+) -> None:
+    message: dict[str, Any] = {
+        "from": WA_ID,
+        "id": message_id,
+        "timestamp": str(int(datetime.now(UTC).timestamp())),
+        "type": message_type,
+    }
+    if message_type == "text":
+        message["text"] = {"body": body}
+
+    async with factory() as session:
+        await enqueue(
+            session,
+            dedupe_key=f"job:message:{message_id}",
+            business_slug=BUSINESS,
+            kind=INBOUND_MESSAGE_JOB,
+            payload={"message": message},
         )
         await session.commit()
 
@@ -218,3 +256,129 @@ async def test_missing_access_token_fails_job(
     job = await _get_job(session_factory)
     assert job.status == "failed"
     assert job.last_error == "whatsapp_access_token_missing"
+
+
+async def _jobs(factory: async_sessionmaker[AsyncSession]) -> list[Job]:
+    async with factory() as session:
+        return list(await session.scalars(select(Job)))
+
+
+async def test_inbound_runs_agent_and_sends_reply(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    await _enqueue_inbound(session_factory)
+    llm = FakeLLM([LLMResponse(content="Olá! Como posso ajudar?", tool_calls=())])
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=llm)
+    assert await worker.run_once() is True
+    assert await worker.run_once() is True
+
+    assert len(llm.calls) == 1
+    assert len(sender.calls) == 1
+    assert sender.calls[0]["payload"]["text"]["body"] == "Olá! Como posso ajudar?"
+
+    async with session_factory() as session:
+        messages = list(await session.scalars(select(Message)))
+    assert any(
+        message.direction == "outbound" and message.content == "Olá! Como posso ajudar?"
+        for message in messages
+    )
+
+
+async def test_handoff_sets_human_state_and_alerts_owner(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC), customer_name="Ana")
+    await _enqueue_inbound(session_factory)
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content=None,
+                tool_calls=(
+                    ToolCall(
+                        id="call-1",
+                        name="transfer_to_human",
+                        arguments={"reason": "cliente pediu o dono"},
+                    ),
+                ),
+            )
+        ]
+    )
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=llm)
+    await worker.run_once()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.state == "human"
+
+    pending = [job for job in await _jobs(session_factory) if job.kind == "outbound_message"]
+    assert len(pending) == 2
+
+    await worker.run_once()
+    await worker.run_once()
+
+    payload_types = [call["payload"]["type"] for call in sender.calls]
+    assert "text" in payload_types
+    assert "template" in payload_types
+    template_call = next(call for call in sender.calls if call["payload"]["type"] == "template")
+    assert template_call["payload"]["template"]["name"] == "alerta_atendimento_humano"
+
+
+async def test_inbound_is_ignored_when_conversation_is_human(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC), state="human")
+    await _enqueue_inbound(session_factory)
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=FakeLLM([]))
+    await worker.run_once()
+
+    jobs = await _jobs(session_factory)
+    assert len(jobs) == 1
+    assert jobs[0].status == "done"
+    assert sender.calls == []
+
+
+async def test_non_text_message_is_handed_off(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    await _enqueue_inbound(session_factory, message_type="audio")
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender)
+    await worker.run_once()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.state == "human"
+
+    outbound = [job for job in await _jobs(session_factory) if job.kind == "outbound_message"]
+    assert len(outbound) == 2
+
+
+async def test_inbound_without_llm_fails(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    await _enqueue_inbound(session_factory)
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender)
+    await worker.run_once()
+
+    job = await _get_job(session_factory)
+    assert job.status == "failed"
+    assert job.last_error == "llm_not_configured"

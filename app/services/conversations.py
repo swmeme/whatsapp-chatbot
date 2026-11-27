@@ -54,6 +54,7 @@ async def touch_inbound(
     business_slug: str,
     wa_id: str,
     occurred_at: datetime,
+    customer_name: str | None = None,
 ) -> Conversation:
     """Create or update the conversation, never moving the window backwards."""
 
@@ -63,11 +64,14 @@ async def touch_inbound(
             conversation.last_inbound_at
         ):
             conversation.last_inbound_at = occurred_at
+        if customer_name and not conversation.customer_name:
+            conversation.customer_name = customer_name
         return conversation
 
     conversation = Conversation(
         business_slug=business_slug,
         wa_id=wa_id,
+        customer_name=customer_name,
         state=BOT_STATE,
         last_inbound_at=occurred_at,
     )

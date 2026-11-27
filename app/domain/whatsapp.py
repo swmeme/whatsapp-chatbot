@@ -34,6 +34,19 @@ class MessageStatus(BaseModel):
     recipient_id: str
 
 
+class ContactProfile(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    name: str | None = None
+
+
+class Contact(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+    wa_id: str
+    profile: ContactProfile | None = None
+
+
 class Metadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -46,6 +59,7 @@ class ChangeValue(BaseModel):
     metadata: Metadata
     messages: list[InboundMessage] = Field(default_factory=list)
     statuses: list[MessageStatus] = Field(default_factory=list)
+    contacts: list[Contact] = Field(default_factory=list)
 
 
 class Change(BaseModel):
