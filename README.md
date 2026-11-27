@@ -3,6 +3,9 @@
 MVP de recepcionista virtual para barbearias, salões e manicures. O projeto está sendo
 implementado por etapas; esta é a base inicial.
 
+> **Antes de mudar arquitetura, escopo ou regra de negócio, leia
+> [`docs/AXIOMAS.md`](docs/AXIOMAS.md).** Ele registra as decisões e os limites do projeto.
+
 ## Requisitos
 
 - Python 3.12
