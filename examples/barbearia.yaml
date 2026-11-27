@@ -1,0 +1,115 @@
+schema_version: 1
+slug: barbearia-do-joao
+display_name: Barbearia do João
+timezone: America/Sao_Paulo
+currency: BRL
+address: Rua das Flores, 123 - Centro, São Paulo/SP
+phone_number_id: "123456789012345"
+owner_wa_id: "5511999999999"
+google_calendar_id: "barbearia-do-joao@group.calendar.google.com"
+assistant_name: Assistente virtual da Barbearia do João
+welcome_message: >-
+  Olá! Sou a assistente virtual da Barbearia do João. Posso consultar serviços e
+  preços, ver horários livres, agendar, remarcar ou cancelar seu atendimento.
+handoff_message: >-
+  Vou chamar um atendente da Barbearia do João para continuar com você. Um momento,
+  por favor.
+owner_alert_template: alerta_atendimento_humano
+business_hours:
+  monday:
+    - open: "09:00"
+      close: "12:00"
+    - open: "13:00"
+      close: "19:00"
+  tuesday:
+    - open: "09:00"
+      close: "12:00"
+    - open: "13:00"
+      close: "19:00"
+  wednesday:
+    - open: "09:00"
+      close: "12:00"
+    - open: "13:00"
+      close: "19:00"
+  thursday:
+    - open: "09:00"
+      close: "12:00"
+    - open: "13:00"
+      close: "19:00"
+  friday:
+    - open: "09:00"
+      close: "12:00"
+    - open: "13:00"
+      close: "19:00"
+  saturday:
+    - open: "09:00"
+      close: "17:00"
+  sunday: []
+slot_interval_minutes: 15
+buffer_minutes: 10
+min_notice_minutes: 120
+max_advance_days: 60
+professionals:
+  - id: joao
+    name: João
+    working_hours:
+      monday:
+        - open: "09:00"
+          close: "19:00"
+      tuesday:
+        - open: "09:00"
+          close: "19:00"
+      wednesday:
+        - open: "09:00"
+          close: "19:00"
+      thursday:
+        - open: "09:00"
+          close: "19:00"
+      friday:
+        - open: "09:00"
+          close: "19:00"
+  - id: maria
+    name: Maria
+    working_hours:
+      tuesday:
+        - open: "09:00"
+          close: "19:00"
+      wednesday:
+        - open: "09:00"
+          close: "19:00"
+      thursday:
+        - open: "09:00"
+          close: "19:00"
+      friday:
+        - open: "09:00"
+          close: "19:00"
+      saturday:
+        - open: "09:00"
+          close: "17:00"
+services:
+  - id: corte-masculino
+    name: Corte masculino
+    duration_minutes: 30
+    price_cents: 5000
+    professional_ids:
+      - joao
+      - maria
+  - id: barba
+    name: Barba
+    duration_minutes: 30
+    price_cents: 3500
+    professional_ids:
+      - joao
+  - id: corte-e-barba
+    name: Corte + barba
+    duration_minutes: 60
+    price_cents: 7500
+    professional_ids:
+      - joao
+      - maria
+  - id: corte-infantil
+    name: Corte infantil
+    duration_minutes: 30
+    price_cents: 4500
+    professional_ids:
+      - maria

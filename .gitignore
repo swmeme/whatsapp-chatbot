@@ -11,6 +11,9 @@ htmlcov/
 !.env.example
 data/
 secrets/
+config/businesses/*.yaml
+config/businesses/*.yml
+!config/businesses/.gitkeep
 *.db
 *.sqlite3
 *.log

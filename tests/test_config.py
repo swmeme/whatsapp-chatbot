@@ -1,6 +1,7 @@
 from pathlib import Path
 
 import pytest
+
 from app.core.config import Settings
 
 
