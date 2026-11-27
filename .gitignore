@@ -17,5 +17,6 @@ config/businesses/*.yml
 *.db
 *.sqlite3
 *.log
+*.docx
 .DS_Store
 Thumbs.db
