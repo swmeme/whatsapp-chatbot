@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+pydantic-settings
+sqlalchemy
+alembic
+aiosqlite
+httpx
+structlog
+typer
+google-auth
+openai
+PyYAML
+tenacity
+tzdata
+python-dotenv

@@ -1,0 +1,8 @@
+-r requirements.in
+pytest
+pytest-asyncio
+respx
+ruff
+mypy
+pip-tools
+types-PyYAML
