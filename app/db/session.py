@@ -69,6 +69,10 @@ async def dispose_engines() -> None:
     _SESSIONMAKERS.clear()
 
 
+def get_sessionmaker(settings: Settings) -> async_sessionmaker[AsyncSession]:
+    return _sessionmaker_for(settings.database_url)
+
+
 async def get_session(
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AsyncIterator[AsyncSession]:

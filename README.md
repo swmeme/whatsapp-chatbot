@@ -20,6 +20,12 @@ alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
+Em outro terminal, suba o worker que envia as mensagens da fila:
+
+```bash
+python -m app.worker
+```
+
 Verificação:
 
 ```bash
@@ -101,12 +107,42 @@ alembic current        # mostra a revisão ativa
 
 O container da API executa `alembic upgrade head` antes de subir o servidor.
 
+## Worker e envio de mensagens
+
+O worker é um processo separado que consome a tabela `jobs` e chama a Cloud API:
+
+```bash
+python -m app.worker
+```
+
+Regras implementadas:
+
+- **Janela de 24 horas**: resposta em texto livre só é enfileirada se o cliente enviou
+  mensagem nas últimas 24 horas. Fora da janela, é obrigatório usar um template aprovado.
+  A janela é rechecada no momento do envio, porque o job pode esperar na fila.
+- **Retry com backoff exponencial**: erros de rede, `429` e `5xx` voltam para a fila com
+  atraso crescente, até `WORKER_MAX_ATTEMPTS`.
+- **Dead-letter**: ao esgotar as tentativas ou em erro permanente (`400`, payload inválido,
+  janela fechada, token ausente), o job fica com status `failed` e `last_error` para
+  inspeção. Nada é descartado silenciosamente.
+- **Idempotência**: cada envio usa uma `dedupe_key`; repetir a mesma resposta não cria dois
+  jobs.
+- **Sem PII nos logs**: o worker registra `business_slug`, `job_id` e o id da mensagem do
+  provedor, nunca o telefone ou o texto do cliente.
+
+O token de acesso é global nesta fase (`WHATSAPP_ACCESS_TOKEN`). Para o SaaS
+multi-tenant, a evolução natural é guardar credenciais por negócio no banco, cifradas,
+com rotação — o worker já resolve o `phone_number_id` pelo YAML do negócio.
+
 ## Docker Compose
 
 ```bash
 cp .env.example .env
 docker compose up --build
 ```
+
+O Compose sobe três serviços: `api`, `worker` e `caddy`. A API aplica as migrações; o
+worker espera a API ficar saudável e então começa a consumir a fila.
 
 Para produção, configure `DOMAIN` com um domínio público apontando para a VPS. O Caddy
 emite e renova o certificado HTTPS automaticamente. Em `localhost`, o Caddy usa sua
@@ -124,9 +160,11 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Estrutura inicial, configuração, logs e `/health`
 - [x] Cadastro de negócio em YAML e CLI
 - [x] Persistência, fila e webhook idempotente do WhatsApp
-- [ ] Worker de processamento e envio de mensagens
+- [x] Worker de envio, janela de 24h, retry/backoff e dead-letter
+- [ ] Agente e processamento de mensagens recebidas
 - [ ] Google Calendar e agendamentos
-- [ ] Agente e ferramentas
-- [ ] Memória, transferência humana e envio
+- [ ] Memória, transferência humana e alertas ao dono
 - [ ] Limites de custo, antispam e LGPD
 - [ ] Simulador, deploy e documentação final
+- [ ] Dashboard web responsivo (fase 2)
+- [ ] SaaS self-service com login e cobrança (fase 3)

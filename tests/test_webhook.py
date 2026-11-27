@@ -13,7 +13,7 @@ from tests.conftest import (
     post_json,
 )
 
-from app.db.models import Job, WebhookEvent
+from app.db.models import Conversation, Job, WebhookEvent
 
 
 async def _counts(
@@ -75,6 +75,13 @@ async def test_message_is_stored_and_queued(
     assert job.kind == "inbound_message"
     assert job.status == "pending"
     assert job.payload["message"]["text"]["body"] == "Olá"
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.business_slug == "barbearia-do-joao"
+    assert conversation.wa_id == "5511999999999"
+    assert conversation.last_inbound_at is not None
 
 
 async def test_duplicate_delivery_is_ignored(
@@ -152,6 +159,9 @@ async def test_status_is_recorded_without_job(
     assert event is not None
     assert event.event_type == "status"
     assert event.outcome == "ignored"
+
+    async with session_factory() as session:
+        assert await session.scalar(select(Conversation)) is None
 
 
 async def test_malformed_json_is_rejected(

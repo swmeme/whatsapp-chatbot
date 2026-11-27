@@ -16,6 +16,22 @@ services:
       - "8000"
     restart: unless-stopped
 
+  worker:
+    build:
+      context: .
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: sqlite+aiosqlite:////data/app.db
+      BUSINESS_CONFIG_DIR: /data/businesses
+    command: ["python", "-m", "app.worker"]
+    volumes:
+      - app_data:/data
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
   caddy:
     image: caddy:2.8.4-alpine
     environment:

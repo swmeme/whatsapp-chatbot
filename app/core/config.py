@@ -35,6 +35,10 @@ class Settings(BaseSettings):
 
     worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
     worker_lock_timeout_seconds: int = Field(default=300, ge=30, le=3600)
+    worker_max_attempts: int = Field(default=5, ge=1, le=20)
+    worker_backoff_seconds: float = Field(default=30.0, gt=0, le=3600)
+    conversation_window_hours: int = Field(default=24, ge=1, le=72)
+    whatsapp_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
 
 
 @lru_cache

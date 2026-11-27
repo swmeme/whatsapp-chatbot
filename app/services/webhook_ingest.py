@@ -11,8 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import WebhookEvent
 from app.db.queue import enqueue
-from app.domain.whatsapp import InboundMessage, MessageStatus, WhatsAppWebhook
+from app.domain.whatsapp import InboundMessage, MessageStatus, WhatsAppWebhook, parse_timestamp
 from app.services.business_config import BusinessRegistry
+from app.services.conversations import touch_inbound
 
 logger = structlog.get_logger(__name__)
 
@@ -92,6 +93,13 @@ async def ingest_webhook(
                 )
                 if job is not None:
                     result.queued += 1
+
+                await touch_inbound(
+                    session,
+                    business_slug=business.slug,
+                    wa_id=message.from_,
+                    occurred_at=parse_timestamp(message.timestamp),
+                )
 
             for status in change.value.statuses:
                 event_key = f"status:{status.id}:{status.status}:{status.timestamp}"

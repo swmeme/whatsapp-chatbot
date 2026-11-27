@@ -36,6 +36,31 @@ class WebhookEvent(Base):
     )
 
 
+class Conversation(Base):
+    """Per-customer conversation state, used for the 24-hour service window.
+
+    The dashboard and the human handoff will build on this row later.
+    """
+
+    __tablename__ = "conversations"
+    __table_args__ = (
+        UniqueConstraint("business_slug", "wa_id", name="uq_conversations_business_wa_id"),
+        Index("ix_conversations_business_activity", "business_slug", "last_inbound_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    wa_id: Mapped[str] = mapped_column(String(20), nullable=False)
+    state: Mapped[str] = mapped_column(String(20), default="bot", nullable=False)
+    last_inbound_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
 class Job(Base):
     """A unit of asynchronous work, claimed by a worker process."""
 
