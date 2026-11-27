@@ -433,8 +433,8 @@ continuar em FastAPI.
 
 ### Em andamento
 
-- Etapa 4: Google Calendar + agendamentos. Migração `0003` criada; modelo ORM, serviço de
-  disponibilidade, booking, remarcação, cancelamento e testes ainda pendentes.
+- Etapa 4: Google Calendar + agendamentos. Modelo ORM e migração `0003` criados; serviço
+  de disponibilidade, booking, remarcação, cancelamento e testes ainda pendentes.
 
 ### Pendências externas
 
