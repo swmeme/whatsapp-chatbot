@@ -140,8 +140,11 @@ class OpenAICompatibleClient:
 def build_llm(settings: Settings) -> OpenAICompatibleClient | None:
     if settings.llm_api_key is None:
         return None
+    api_key = settings.llm_api_key.get_secret_value().strip()
+    if not api_key:
+        return None
     return OpenAICompatibleClient(
-        api_key=settings.llm_api_key.get_secret_value(),
+        api_key=api_key,
         model=settings.llm_model,
         base_url=settings.llm_base_url or None,
         temperature=settings.llm_temperature,

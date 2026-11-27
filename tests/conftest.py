@@ -56,6 +56,7 @@ async def api(
         business_config_dir=config_dir,
         whatsapp_app_secret=APP_SECRET,
         whatsapp_verify_token=VERIFY_TOKEN,
+        antispam_max_messages_per_minute=2,
     )
 
     async def override_session() -> AsyncIterator[AsyncSession]:

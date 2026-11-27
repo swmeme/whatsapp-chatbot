@@ -17,7 +17,9 @@ from app.core.config import Settings
 from app.db.models import Conversation
 from app.domain.business import BusinessConfig
 from app.domain.calendar import CalendarGateway
+from app.services.budget import ensure_budget, record_usage
 from app.services.messages import load_history
+from app.services.summary import maybe_update_summary
 
 logger = structlog.get_logger(__name__)
 
@@ -45,6 +47,14 @@ class Agent:
         now: datetime | None = None,
     ) -> AgentResult:
         current_time = now or datetime.now(UTC)
+        await maybe_update_summary(
+            session,
+            self._llm,
+            self._settings,
+            business,
+            conversation,
+            current_time,
+        )
         history = await load_history(
             session,
             business_slug=business.slug,
@@ -73,11 +83,25 @@ class Agent:
         usage = TokenUsage()
 
         for _ in range(self._settings.llm_max_tool_rounds):
+            await ensure_budget(
+                session,
+                self._settings,
+                business_slug=business.slug,
+                now=current_time,
+            )
             response = await self._llm.complete(
                 messages=messages,
                 tools=TOOL_DEFINITIONS,
             )
             usage = _add_usage(usage, response.usage)
+            await record_usage(
+                session,
+                self._settings,
+                business,
+                conversation_id=conversation.id,
+                usage=response.usage,
+                now=current_time,
+            )
 
             if not response.tool_calls:
                 reply = (response.content or "").strip()

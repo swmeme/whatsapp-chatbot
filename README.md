@@ -203,8 +203,8 @@ Garantias:
 - confirmação só depois do retorno de sucesso da ferramenta;
 - data e hora calculadas pelo servidor;
 - máximo de 3 opções de horário por resposta;
-- memória limitada às últimas `LLM_HISTORY_MESSAGES` mensagens; o campo `summary` fica
-  reservado para o resumo automático da próxima etapa;
+- memória limitada às últimas `LLM_HISTORY_MESSAGES` mensagens; quando a conversa passa
+  de `SUMMARY_MIN_MESSAGES`, o worker gera um resumo com o LLM e o inclui no prompt;
 - texto do cliente é tratado como dado, não como instrução (defesa contra prompt
   injection).
 
@@ -220,6 +220,48 @@ Se `owner_alert_template` estiver configurado, o alerta usa esse template com **
 parâmetros de corpo**, nesta ordem: nome do negócio, nome do cliente, motivo e WhatsApp do
 cliente. O template precisa estar aprovado na Meta. Sem template, o worker tenta enviar
 texto livre ao dono, o que só funciona se a janela de 24h do dono estiver aberta.
+
+## Limites, antispam e LGPD
+
+**Orçamento de LLM**
+
+- `LLM_DAILY_TOKEN_LIMIT` limita os tokens por negócio por dia.
+- `LLM_DAILY_COST_LIMIT_USD` é opcional; o custo é estimado com
+  `LLM_INPUT_COST_PER_1M_USD` e `LLM_OUTPUT_COST_PER_1M_USD`.
+- Alertas em **25%, 50%, 80% e 100%**, enviados uma vez por dia e por faixa.
+  Se `BUDGET_ALERT_TEMPLATE` estiver configurado, o alerta usa um template aprovado com
+  quatro parâmetros de corpo: negócio, percentual, tokens usados e limite. Sem template,
+  tenta texto livre (só funciona com a janela do dono aberta) e registra o alerta.
+- Ao chegar a 100%, novas chamadas ao LLM são bloqueadas e a conversa vai para humano.
+
+**Antispam**
+
+- `ANTISPAM_MAX_MESSAGES_PER_MINUTE` limita mensagens de um mesmo cliente na janela
+  configurada.
+- A mensagem excedente é registrada com `outcome=rate_limited`, mas **não** entra na fila
+  do agente, evitando custo e loop.
+
+**LGPD por comando**
+
+Comandos reconhecidos no WhatsApp:
+
+- `apagar meus dados` / `excluir meus dados` / `/lgpd excluir`;
+- `exportar meus dados` / `/lgpd exportar`.
+
+A exclusão remove mensagens, conversa, agendamentos, eventos de webhook e jobs daquele
+cliente; agendamentos futuros são cancelados na agenda antes da remoção. A exportação
+devolve um JSON com conversa, mensagens e agendamentos; se ficar grande demais para uma
+mensagem, é truncada e o restante pode ser obtido pelo suporte.
+
+**Retenção**
+
+```bash
+python -m app.cli maintenance purge --days 365
+```
+
+Remove mensagens, eventos de webhook e conversas antigas conforme
+`DATA_RETENTION_DAYS`. Agendamentos são preservados como registro do negócio; a exclusão
+individual remove os dados do cliente.
 
 ## Docker Compose
 
@@ -251,7 +293,7 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Google Calendar e agendamentos
 - [x] Agente, ferramentas e processamento de mensagens recebidas
 - [x] Memória por janela, transferência humana e alerta ao dono
-- [ ] Resumo de conversa, limites de custo, antispam e LGPD
+- [x] Resumo de conversa, limites de custo, antispam e LGPD
 - [ ] Simulador, deploy e documentação final
 - [ ] Dashboard web responsivo (fase 2)
 - [ ] SaaS self-service com login e cobrança (fase 3)

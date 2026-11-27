@@ -9,6 +9,7 @@ import structlog
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings
 from app.db.models import WebhookEvent
 from app.db.queue import enqueue
 from app.domain.whatsapp import (
@@ -18,6 +19,7 @@ from app.domain.whatsapp import (
     WhatsAppWebhook,
     parse_timestamp,
 )
+from app.services.antispam import is_rate_limited
 from app.services.business_config import BusinessRegistry
 from app.services.conversations import touch_inbound
 from app.services.messages import record_inbound
@@ -33,6 +35,7 @@ class IngestResult:
     duplicates: int = 0
     queued: int = 0
     unrouted: int = 0
+    rate_limited: int = 0
 
 
 async def _store_event(session: AsyncSession, event: WebhookEvent) -> bool:
@@ -56,6 +59,7 @@ async def ingest_webhook(
     session: AsyncSession,
     registry: BusinessRegistry,
     payload: WhatsAppWebhook,
+    settings: Settings,
 ) -> IngestResult:
     businesses = registry.load_all()
     by_phone = {config.phone_number_id: config for config in businesses.values()}
@@ -69,20 +73,19 @@ async def ingest_webhook(
 
             for message in change.value.messages:
                 event_key = f"message:{message.id}"
-                event = WebhookEvent(
-                    event_key=event_key,
-                    event_type="message",
-                    business_slug=business_slug,
-                    wa_message_id=message.id,
-                    outcome="queued" if business else "unrouted",
-                    payload=_event_payload(message),
-                )
-                if not await _store_event(session, event):
-                    result.duplicates += 1
-                    continue
-
-                result.accepted += 1
                 if business is None:
+                    event = WebhookEvent(
+                        event_key=event_key,
+                        event_type="message",
+                        business_slug=None,
+                        wa_message_id=message.id,
+                        outcome="unrouted",
+                        payload=_event_payload(message),
+                    )
+                    if not await _store_event(session, event):
+                        result.duplicates += 1
+                        continue
+                    result.accepted += 1
                     result.unrouted += 1
                     logger.warning(
                         "webhook_unknown_phone_number_id",
@@ -91,16 +94,6 @@ async def ingest_webhook(
                     )
                     continue
 
-                job = await enqueue(
-                    session,
-                    dedupe_key=f"job:{event_key}",
-                    business_slug=business.slug,
-                    kind=INBOUND_MESSAGE_JOB,
-                    payload={"message": _event_payload(message)},
-                )
-                if job is not None:
-                    result.queued += 1
-
                 conversation = await touch_inbound(
                     session,
                     business_slug=business.slug,
@@ -108,6 +101,42 @@ async def ingest_webhook(
                     occurred_at=parse_timestamp(message.timestamp),
                     customer_name=_contact_name(change.value.contacts, message.from_),
                 )
+                limited = await is_rate_limited(
+                    session,
+                    conversation_id=conversation.id,
+                    settings=settings,
+                )
+                event = WebhookEvent(
+                    event_key=event_key,
+                    event_type="message",
+                    business_slug=business_slug,
+                    wa_message_id=message.id,
+                    outcome="rate_limited" if limited else "queued",
+                    payload=_event_payload(message),
+                )
+                if not await _store_event(session, event):
+                    result.duplicates += 1
+                    continue
+
+                result.accepted += 1
+                if limited:
+                    result.rate_limited += 1
+                    logger.warning(
+                        "webhook_rate_limited",
+                        business_slug=business.slug,
+                        event_key=event_key,
+                    )
+                else:
+                    job = await enqueue(
+                        session,
+                        dedupe_key=f"job:{event_key}",
+                        business_slug=business.slug,
+                        kind=INBOUND_MESSAGE_JOB,
+                        payload={"message": _event_payload(message)},
+                    )
+                    if job is not None:
+                        result.queued += 1
+
                 await record_inbound(
                     session,
                     business_slug=business.slug,
@@ -146,6 +175,7 @@ async def ingest_webhook(
         duplicates=result.duplicates,
         queued=result.queued,
         unrouted=result.unrouted,
+        rate_limited=result.rate_limited,
     )
     return result
 

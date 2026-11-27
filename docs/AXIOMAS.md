@@ -429,14 +429,14 @@ continuar em FastAPI.
 - Etapa 3: worker de envio, janela de 24h, retry/backoff e dead-letter.
 - Etapa 4: Google Calendar, disponibilidade, booking, remarcação e cancelamento.
 - Etapa 5: agente com tool calling, memória por janela, handoff e alerta ao dono.
-- **86 testes**, `ruff` e `mypy` verdes.
-- Migrações `0001`, `0002`, `0003` e `0004` aplicadas.
+- Etapa 6: resumo de conversa, orçamento de LLM com alertas, antispam e LGPD.
+- **102 testes**, `ruff` e `mypy` verdes.
+- Migrações `0001` a `0005` aplicadas.
 - Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
 
 ### Em andamento
 
-- Nenhuma etapa em andamento. A próxima é resumo de conversa, limites de custo,
-  antispam e LGPD.
+- Nenhuma etapa em andamento. A próxima é o simulador local, deploy e documentação final.
 
 ### Pendências externas
 
@@ -449,9 +449,9 @@ continuar em FastAPI.
 
 ### Próximas etapas
 
-1. resumo de conversa, limites de custo, antispam e LGPD;
-2. simulador, deploy e documentação final;
-3. contratos, aviso de privacidade e DPA.
+1. simulador local, deploy e documentação final;
+2. contratos, aviso de privacidade e DPA;
+3. dashboard e SaaS self-service, quando validados comercialmente.
 
 ---
 

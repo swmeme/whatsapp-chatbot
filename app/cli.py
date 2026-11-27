@@ -1,17 +1,22 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import Annotated
 
 import typer
 
 from app.core.config import get_settings
+from app.db.session import get_sessionmaker
 from app.domain.business import BusinessConfigError, load_business_config
 from app.services.business_config import BusinessRegistry, import_business_config
+from app.services.lgpd import purge_expired_data
 
 app = typer.Typer(no_args_is_help=True, help="Administração da recepcionista virtual.")
 business_app = typer.Typer(no_args_is_help=True, help="Configurações dos negócios.")
+maintenance_app = typer.Typer(no_args_is_help=True, help="Retenção e manutenção.")
 app.add_typer(business_app, name="business")
+app.add_typer(maintenance_app, name="maintenance")
 
 
 def _config_dir() -> Path:
@@ -84,6 +89,34 @@ def list_businesses() -> None:
             f"{config.slug:<24} {config.display_name:<30} {len(config.services):>8} "
             f"{len(config.professionals):>13} {calendar:>10}"
         )
+
+
+@maintenance_app.command("purge")
+def purge(
+    retention_days: Annotated[
+        int | None,
+        typer.Option("--days", help="Sobrescreve DATA_RETENTION_DAYS."),
+    ] = None,
+) -> None:
+    """Remove mensagens e eventos mais antigos que a retenção configurada."""
+
+    async def _run() -> dict[str, int]:
+        settings = get_settings()
+        async with get_sessionmaker(settings)() as session:
+            result = await purge_expired_data(
+                session,
+                settings,
+                retention_days=retention_days,
+            )
+            await session.commit()
+            return result
+
+    result = asyncio.run(_run())
+    typer.echo(
+        "Retenção aplicada: "
+        f"{result['messages']} mensagens, {result['events']} eventos, "
+        f"{result['conversations']} conversas removidas."
+    )
 
 
 if __name__ == "__main__":

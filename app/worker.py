@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import signal
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
@@ -22,6 +23,7 @@ from app.db.session import dispose_engines, get_sessionmaker
 from app.domain.business import BusinessConfig
 from app.domain.calendar import CalendarGateway
 from app.domain.whatsapp import InboundMessage, parse_timestamp
+from app.services.budget import BudgetExceeded
 from app.services.business_config import BusinessRegistry
 from app.services.conversations import (
     BOT_STATE,
@@ -31,6 +33,7 @@ from app.services.conversations import (
     window_is_open,
 )
 from app.services.google_calendar import build_google_calendar
+from app.services.lgpd import delete_customer_data, export_customer_data, lgpd_command
 from app.services.messages import record_outbound
 from app.services.outbox import (
     OUTBOUND_MESSAGE_JOB,
@@ -243,6 +246,16 @@ class Worker:
                 occurred_at=parse_timestamp(message.timestamp),
             )
 
+        text = _message_text(message)
+        if text is not None:
+            command = lgpd_command(text)
+            if command == "delete":
+                await self._lgpd_delete(session, business, job, message)
+                return
+            if command == "export":
+                await self._lgpd_export(session, business, job, message)
+                return
+
         if conversation.state != BOT_STATE:
             await mark_done(session, job)
             logger.info(
@@ -253,7 +266,6 @@ class Worker:
             )
             return
 
-        text = _message_text(message)
         if text is None:
             await self._handoff(
                 session,
@@ -280,6 +292,16 @@ class Worker:
                 wa_id=message.from_,
                 user_text=text,
             )
+        except BudgetExceeded:
+            await self._handoff(
+                session,
+                business,
+                conversation,
+                job,
+                message,
+                reason="limite diário de custo/tokens atingido",
+            )
+            return
         except LLMError as exc:
             retryable = exc.retryable and job.attempts < self._settings.worker_max_attempts
             await mark_failed(
@@ -432,6 +454,84 @@ class Worker:
                 business_slug=job.business_slug,
             )
             return None
+
+    async def _lgpd_delete(
+        self,
+        session: AsyncSession,
+        business: BusinessConfig,
+        job: Job,
+        message: InboundMessage,
+    ) -> None:
+        await self._send_direct(
+            business,
+            message.from_,
+            "Seus dados de conversa e agendamentos foram excluídos. "
+            "Se precisar de algo, é só chamar novamente.",
+        )
+        result = await delete_customer_data(
+            session,
+            business,
+            self._calendar,
+            message.from_,
+            exclude_job_id=job.id,
+        )
+        await mark_done(session, job)
+        logger.info(
+            "worker_lgpd_delete",
+            job_id=job.id,
+            business_slug=business.slug,
+            messages=result["messages"],
+            appointments=result["appointments"],
+            events=result["events"],
+            jobs=result["jobs"],
+        )
+
+    async def _lgpd_export(
+        self,
+        session: AsyncSession,
+        business: BusinessConfig,
+        job: Job,
+        message: InboundMessage,
+    ) -> None:
+        data = await export_customer_data(
+            session,
+            business_slug=business.slug,
+            wa_id=message.from_,
+        )
+        payload = json.dumps(data, ensure_ascii=False, indent=2)
+        if len(payload) > 3500:
+            payload = payload[:3500] + "\n...[exportação truncada]"
+        await self._send_direct(business, message.from_, payload)
+        await mark_done(session, job)
+        logger.info(
+            "worker_lgpd_export",
+            job_id=job.id,
+            business_slug=business.slug,
+            messages=len(data["messages"]),
+            appointments=len(data["appointments"]),
+        )
+
+    async def _send_direct(
+        self,
+        business: BusinessConfig,
+        wa_id: str,
+        body: str,
+    ) -> None:
+        token = self._settings.whatsapp_access_token
+        if token is None:
+            logger.error("worker_missing_access_token_direct", business_slug=business.slug)
+            return
+        payload = build_graph_payload(
+            OutboundJobPayload(wa_id=wa_id, message=TextOutbound(body=body[:4096]))
+        )
+        try:
+            await self._sender.send(
+                phone_number_id=business.phone_number_id,
+                access_token=token.get_secret_value(),
+                payload=payload,
+            )
+        except Exception:
+            logger.exception("worker_direct_send_failed", business_slug=business.slug)
 
     def _retry_delay(self, job: Job) -> timedelta:
         exponent = max(job.attempts - 1, 0)

@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app import __version__
@@ -52,6 +52,33 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = Field(default=30.0, gt=0, le=120)
     llm_max_tool_rounds: int = Field(default=4, ge=1, le=10)
     llm_history_messages: int = Field(default=20, ge=2, le=100)
+
+    summary_min_messages: int = Field(default=40, ge=0, le=200)
+    summary_window_messages: int = Field(default=40, ge=2, le=200)
+
+    llm_daily_token_limit: int = Field(default=200_000, ge=1_000, le=100_000_000)
+    llm_daily_cost_limit_usd: float | None = Field(default=None, gt=0)
+    llm_input_cost_per_1m_usd: float = Field(default=0.0, ge=0)
+    llm_output_cost_per_1m_usd: float = Field(default=0.0, ge=0)
+    budget_alert_template: str | None = None
+
+    antispam_max_messages_per_minute: int = Field(default=10, ge=1, le=100)
+    antispam_window_seconds: int = Field(default=60, ge=10, le=600)
+    data_retention_days: int = Field(default=365, ge=1, le=3650)
+
+    @field_validator(
+        "whatsapp_app_secret",
+        "whatsapp_verify_token",
+        "whatsapp_access_token",
+        "google_service_account_json",
+        "llm_api_key",
+        mode="before",
+    )
+    @classmethod
+    def blank_secret_is_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 @lru_cache

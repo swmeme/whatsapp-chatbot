@@ -83,7 +83,7 @@ async def receive_webhook(
         logger.warning("webhook_invalid_payload", errors=exc.error_count())
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST) from exc
 
-    await ingest_webhook(session, registry, payload)
+    await ingest_webhook(session, registry, payload, settings)
     return {"status": "ok"}
 
 

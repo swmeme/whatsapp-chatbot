@@ -11,9 +11,10 @@ from tests.fakes import FakeLLM
 
 from app.agent.llm import LLMResponse, ToolCall
 from app.core.config import Settings
-from app.db.models import Conversation, Job, Message
+from app.db.models import Conversation, Job, LlmUsage, Message
 from app.db.queue import enqueue
 from app.services.business_config import BusinessRegistry
+from app.services.messages import record_inbound
 from app.services.outbox import TextOutbound, enqueue_outbound
 from app.services.webhook_ingest import INBOUND_MESSAGE_JOB
 from app.services.whatsapp_client import WhatsAppError
@@ -382,3 +383,100 @@ async def test_inbound_without_llm_fails(
     job = await _get_job(session_factory)
     assert job.status == "failed"
     assert job.last_error == "llm_not_configured"
+
+
+async def test_lgpd_delete_command_removes_conversation(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC), customer_name="Ana")
+    await _enqueue_inbound(session_factory, body="apagar meus dados")
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=FakeLLM([]))
+    await worker.run_once()
+
+    assert len(sender.calls) == 1
+    assert "dados" in sender.calls[0]["payload"]["text"]["body"].lower()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+        messages = await session.scalar(select(Message))
+    assert conversation is None
+    assert messages is None
+
+    job = await _get_job(session_factory)
+    assert job.status == "done"
+
+
+async def test_lgpd_export_command_sends_data(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC), customer_name="Ana")
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+        assert conversation is not None
+        await record_inbound(
+            session,
+            business_slug=BUSINESS,
+            conversation_id=conversation.id,
+            wa_message_id="wamid.export.1",
+            content="Olá, quero exportar",
+        )
+        await session.commit()
+
+    await _enqueue_inbound(session_factory, body="exportar meus dados", message_id="wamid.export.2")
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=FakeLLM([]))
+    await worker.run_once()
+
+    assert len(sender.calls) == 1
+    exported = sender.calls[0]["payload"]["text"]["body"]
+    assert '"messages"' in exported
+    assert "Olá, quero exportar" in exported
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+
+
+async def test_budget_exceeded_hands_off(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    async with session_factory() as session:
+        session.add(
+            LlmUsage(
+                business_slug=BUSINESS,
+                conversation_id=None,
+                prompt_tokens=1000,
+                completion_tokens=0,
+                total_tokens=1000,
+                cost_usd=0.0,
+            )
+        )
+        await session.commit()
+
+    await _enqueue_inbound(session_factory)
+    sender = FakeSender()
+    llm = FakeLLM([])
+
+    worker = _worker(
+        _settings(tmp_path, llm_daily_token_limit=1000),
+        session_factory,
+        sender,
+        llm=llm,
+    )
+    await worker.run_once()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.state == "human"
+    assert llm.calls == []
+
+    outbound = [job for job in await _jobs(session_factory) if job.kind == "outbound_message"]
+    assert len(outbound) == 2

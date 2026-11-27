@@ -190,6 +190,27 @@ async def test_malformed_json_is_rejected(
     assert await _counts(session_factory) == (0, 0)
 
 
+async def test_rate_limit_stops_queueing(
+    api: AsyncClient,
+    sign: Callable[[bytes], str],
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    for index in range(3):
+        response = await post_json(api, make_payload(message_id=f"wamid.rate.{index}"), sign)
+        assert response.status_code == 200
+
+    events, jobs = await _counts(session_factory)
+    assert events == 3
+    assert jobs == 2
+
+    async with session_factory() as session:
+        limited = await session.scalar(
+            select(WebhookEvent).where(WebhookEvent.outcome == "rate_limited")
+        )
+    assert limited is not None
+    assert limited.event_type == "message"
+
+
 async def test_unconfigured_secret_fails_closed(
     api: AsyncClient,
     session_factory: async_sessionmaker[AsyncSession],
