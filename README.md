@@ -16,6 +16,7 @@ python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements-dev.txt
 cp .env.example .env
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
@@ -71,6 +72,35 @@ ocupar o mesmo horário desde que sejam atendidos por profissionais diferentes. 
 criados fora do bot, sem essas marcações, bloqueiam o horário para todos. Se o negócio
 crescer, a separação em uma agenda por profissional não muda o domínio da aplicação.
 
+## Webhook do WhatsApp
+
+Endpoints:
+
+- `GET /webhooks/whatsapp`: responde ao desafio de verificação da Meta usando
+  `WHATSAPP_VERIFY_TOKEN`.
+- `POST /webhooks/whatsapp`: valida `X-Hub-Signature-256` com `WHATSAPP_APP_SECRET` e
+  grava mensagens e status recebidos.
+
+Garantias implementadas:
+
+- assinatura HMAC-SHA256 obrigatória; sem segredo configurado o endpoint falha fechado
+  com `503`;
+- limite de tamanho do corpo (`MAX_WEBHOOK_BODY_BYTES`, padrão 1 MB);
+- idempotência por identificador da Meta: reentregas não duplicam eventos nem jobs;
+- mensagens de números desconhecidos são registradas como `unrouted` e não entram na fila;
+- status de entrega/leitura são registrados, mas não geram job;
+- a resposta é rápida; o processamento acontece em um worker separado pela fila
+  persistente na tabela `jobs`.
+
+Migrações:
+
+```bash
+alembic upgrade head   # aplica o schema
+alembic current        # mostra a revisão ativa
+```
+
+O container da API executa `alembic upgrade head` antes de subir o servidor.
+
 ## Docker Compose
 
 ```bash
@@ -93,7 +123,8 @@ autoridade local e o navegador pode exibir aviso de certificado.
 
 - [x] Estrutura inicial, configuração, logs e `/health`
 - [x] Cadastro de negócio em YAML e CLI
-- [ ] Persistência, fila e webhook do WhatsApp
+- [x] Persistência, fila e webhook idempotente do WhatsApp
+- [ ] Worker de processamento e envio de mensagens
 - [ ] Google Calendar e agendamentos
 - [ ] Agente e ferramentas
 - [ ] Memória, transferência humana e envio

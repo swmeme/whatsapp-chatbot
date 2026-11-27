@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app import __version__
@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     domain: str = "localhost"
     database_url: str = "sqlite+aiosqlite:///./data/app.db"
     business_config_dir: Path = Field(default=Path("./config/businesses"))
+
+    whatsapp_app_secret: SecretStr | None = None
+    whatsapp_verify_token: SecretStr | None = None
+    whatsapp_access_token: SecretStr | None = None
+    whatsapp_api_version: str = "v23.0"
+    whatsapp_graph_base_url: str = "https://graph.facebook.com"
+    max_webhook_body_bytes: int = Field(default=1_000_000, ge=1024, le=10_000_000)
+
+    worker_poll_interval_seconds: float = Field(default=1.0, gt=0, le=60)
+    worker_lock_timeout_seconds: int = Field(default=300, ge=30, le=3600)
 
 
 @lru_cache
