@@ -427,14 +427,14 @@ continuar em FastAPI.
 - Etapa 1: YAML do negócio, validação e CLI (`validate`, `import`, `list`).
 - Etapa 2: SQLite WAL, Alembic, eventos idempotentes, fila e webhook assinado.
 - Etapa 3: worker de envio, janela de 24h, retry/backoff e dead-letter.
-- **43 testes**, `ruff` e `mypy` verdes.
-- Migrações `0001` e `0002` aplicadas.
-- Repositório privado `swmeme/whatsapp-chatbot`, branch `main`, HEAD `fe96084`.
+- Etapa 4: Google Calendar, disponibilidade, booking, remarcação e cancelamento.
+- **70 testes**, `ruff` e `mypy` verdes.
+- Migrações `0001`, `0002` e `0003` aplicadas.
+- Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
 
 ### Em andamento
 
-- Etapa 4: Google Calendar + agendamentos. Modelo ORM e migração `0003` criados; serviço
-  de disponibilidade, booking, remarcação, cancelamento e testes ainda pendentes.
+- Nenhuma etapa em andamento. A próxima é o agente + ferramentas.
 
 ### Pendências externas
 
@@ -447,12 +447,11 @@ continuar em FastAPI.
 
 ### Próximas etapas
 
-1. concluir Google Calendar e agendamentos;
-2. agente + ferramentas;
-3. memória, handoff e alerta ao dono;
-4. limites de custo, antispam e LGPD;
-5. simulador, deploy e documentação final;
-6. contratos, aviso de privacidade e DPA.
+1. agente + ferramentas;
+2. memória, handoff e alerta ao dono;
+3. limites de custo, antispam e LGPD;
+4. simulador, deploy e documentação final;
+5. contratos, aviso de privacidade e DPA.
 
 ---
 

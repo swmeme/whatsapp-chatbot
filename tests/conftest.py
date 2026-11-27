@@ -16,6 +16,7 @@ from app.api.webhook import get_registry
 from app.core.config import Settings, get_settings
 from app.db.base import Base
 from app.db.session import build_engine, get_session
+from app.domain.business import BusinessConfig, load_business_config
 from app.main import app
 from app.services.business_config import BusinessRegistry
 
@@ -32,6 +33,11 @@ async def session_factory(tmp_path: Path) -> AsyncIterator[async_sessionmaker[As
     factory = async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     yield factory
     await engine.dispose()
+
+
+@pytest.fixture
+def business() -> BusinessConfig:
+    return load_business_config(EXAMPLE_PATH)
 
 
 @pytest.fixture

@@ -81,6 +81,35 @@ ocupar o mesmo horário desde que sejam atendidos por profissionais diferentes. 
 criados fora do bot, sem essas marcações, bloqueiam o horário para todos. Se o negócio
 crescer, a separação em uma agenda por profissional não muda o domínio da aplicação.
 
+## Google Calendar
+
+Configuração:
+
+1. Crie um projeto no Google Cloud e ative a **Google Calendar API**.
+2. Crie uma **service account** e baixe o JSON da chave.
+3. Compartilhe a agenda do negócio com o e-mail da service account, com permissão para
+   **alterar eventos**.
+4. No `.env`, defina `GOOGLE_SERVICE_ACCOUNT_FILE` com o caminho do JSON, ou
+   `GOOGLE_SERVICE_ACCOUNT_JSON` com o conteúdo bruto ou em base64.
+5. No YAML do negócio, informe `google_calendar_id`.
+
+Regras implementadas:
+
+- uma agenda por negócio;
+- cada evento leva `appointment_id`, `professional_id` e `business_slug` nas propriedades
+  privadas;
+- conflito é calculado por profissional; evento externo sem marcação bloqueia todos;
+- trava por profissional, índice único para início exato e rechecagem no momento da
+  criação/remarcação;
+- falha do Google cancela a reserva local e retorna erro — nunca confirma um horário que
+  não existe na agenda;
+- cancelar remove o evento; remarcar atualiza o evento;
+- horários ficam em UTC no banco e são exibidos no fuso do negócio.
+
+O serviço de agenda está em `app/services/appointments.py` e o cliente Google em
+`app/services/google_calendar.py`. A simulação e os testes usam um calendário fake, sem
+credenciais reais.
+
 ## Webhook do WhatsApp
 
 Endpoints:
@@ -164,8 +193,8 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Cadastro de negócio em YAML e CLI
 - [x] Persistência, fila e webhook idempotente do WhatsApp
 - [x] Worker de envio, janela de 24h, retry/backoff e dead-letter
+- [x] Google Calendar e agendamentos
 - [ ] Agente e processamento de mensagens recebidas
-- [ ] Google Calendar e agendamentos
 - [ ] Memória, transferência humana e alertas ao dono
 - [ ] Limites de custo, antispam e LGPD
 - [ ] Simulador, deploy e documentação final

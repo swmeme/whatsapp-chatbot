@@ -40,6 +40,10 @@ class Settings(BaseSettings):
     conversation_window_hours: int = Field(default=24, ge=1, le=72)
     whatsapp_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
 
+    google_service_account_json: SecretStr | None = None
+    google_service_account_file: Path | None = None
+    google_calendar_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
+
 
 @lru_cache
 def get_settings() -> Settings:

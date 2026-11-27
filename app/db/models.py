@@ -4,8 +4,18 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -13,6 +23,10 @@ from app.db.base import Base
 
 def utcnow() -> datetime:
     return datetime.now(UTC)
+
+
+def new_appointment_id() -> str:
+    return str(uuid4())
 
 
 class WebhookEvent(Base):
@@ -83,6 +97,44 @@ class Job(Base):
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     locked_by: Mapped[str | None] = mapped_column(String(80), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class Appointment(Base):
+    """A confirmed booking. Local rows are the source of truth; Google is synced."""
+
+    __tablename__ = "appointments"
+    __table_args__ = (
+        Index(
+            "uq_appointments_confirmed_start",
+            "business_slug",
+            "professional_id",
+            "starts_at",
+            unique=True,
+            sqlite_where=text("status = 'confirmed'"),
+            postgresql_where=text("status = 'confirmed'"),
+        ),
+        Index("ix_appointments_business_start", "business_slug", "starts_at"),
+        Index("ix_appointments_business_customer", "business_slug", "customer_wa_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_appointment_id)
+    business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    professional_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    service_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    customer_wa_id: Mapped[str] = mapped_column(String(20), nullable=False)
+    customer_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    starts_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    ends_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="confirmed", nullable=False)
+    calendar_event_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    calendar_sync_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
