@@ -73,6 +73,14 @@ def test_invalid_timezone_is_rejected() -> None:
         BusinessConfig.model_validate(data)
 
 
+def test_invalid_whatsapp_token_env_is_rejected() -> None:
+    data = _example_data()
+    data["whatsapp_token_env"] = "token minusculo"
+
+    with pytest.raises(ValidationError, match="uppercase environment variable"):
+        BusinessConfig.model_validate(data)
+
+
 def test_registry_rejects_duplicate_phone_number_id(tmp_path: Path) -> None:
     first = _example_data()
     second = _example_data()

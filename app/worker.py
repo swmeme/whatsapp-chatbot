@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import signal
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
 import structlog
+from dotenv import load_dotenv
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -21,10 +23,12 @@ from app.db.models import Conversation, Job
 from app.db.queue import claim_next, mark_done, mark_failed
 from app.db.session import dispose_engines, get_sessionmaker
 from app.domain.business import BusinessConfig
-from app.domain.calendar import CalendarGateway
+from app.domain.calendar import CalendarError, CalendarGateway
 from app.domain.whatsapp import InboundMessage, parse_timestamp
+from app.services.appointments import CALENDAR_CLEANUP_JOB
 from app.services.budget import BudgetExceeded
 from app.services.business_config import BusinessRegistry
+from app.services.consent import consent_command, set_marketing_opt_out
 from app.services.conversations import (
     BOT_STATE,
     HUMAN_STATE,
@@ -33,7 +37,12 @@ from app.services.conversations import (
     window_is_open,
 )
 from app.services.google_calendar import build_google_calendar
-from app.services.lgpd import delete_customer_data, export_customer_data, lgpd_command
+from app.services.lgpd import (
+    delete_customer_data,
+    export_customer_data,
+    lgpd_command,
+    purge_expired_data,
+)
 from app.services.messages import record_outbound
 from app.services.outbox import (
     OUTBOUND_MESSAGE_JOB,
@@ -79,11 +88,12 @@ class Worker:
         self._llm = llm
         self._calendar = calendar
         self._worker_id = worker_id
+        self._last_purge: datetime | None = None
 
     async def run_once(self) -> bool:
         """Process at most one job, prioritizing outbound replies."""
 
-        for kind in (OUTBOUND_MESSAGE_JOB, INBOUND_MESSAGE_JOB):
+        for kind in (OUTBOUND_MESSAGE_JOB, INBOUND_MESSAGE_JOB, CALENDAR_CLEANUP_JOB):
             async with self._session_factory() as session:
                 job = await claim_next(
                     session,
@@ -97,8 +107,10 @@ class Worker:
                 try:
                     if job.kind == OUTBOUND_MESSAGE_JOB:
                         await self._handle_outbound(session, job)
-                    else:
+                    elif job.kind == INBOUND_MESSAGE_JOB:
                         await self._handle_inbound(session, job)
+                    else:
+                        await self._handle_calendar_cleanup(session, job)
                 except Exception:
                     logger.exception("worker_job_crashed", job_id=job.id, kind=job.kind)
                     await mark_failed(
@@ -113,6 +125,7 @@ class Worker:
     async def run_forever(self, stop: asyncio.Event) -> None:
         logger.info("worker_started", worker_id=self._worker_id)
         while not stop.is_set():
+            await self._maybe_purge()
             try:
                 processed = await self.run_once()
             except Exception:
@@ -127,6 +140,52 @@ class Worker:
                     )
                 except TimeoutError:
                     continue
+
+    async def _handle_calendar_cleanup(self, session: AsyncSession, job: Job) -> None:
+        calendar_id = job.payload.get("calendar_id")
+        event_id = job.payload.get("event_id")
+        if not isinstance(calendar_id, str) or not isinstance(event_id, str):
+            await mark_failed(session, job, error="invalid_calendar_cleanup_payload")
+            logger.error("worker_invalid_calendar_cleanup", job_id=job.id)
+            return
+
+        if self._calendar is None:
+            retryable = job.attempts < self._settings.worker_max_attempts
+            await mark_failed(
+                session,
+                job,
+                error="calendar_not_configured",
+                retry_in=self._retry_delay(job) if retryable else None,
+            )
+            logger.warning("worker_calendar_cleanup_no_client", job_id=job.id)
+            return
+
+        try:
+            await self._calendar.delete_event(
+                calendar_id=calendar_id,
+                event_id=event_id,
+            )
+        except CalendarError as exc:
+            retryable = exc.retryable and job.attempts < self._settings.worker_max_attempts
+            await mark_failed(
+                session,
+                job,
+                error=f"calendar_cleanup_error:{exc.status_code}",
+                retry_in=self._retry_delay(job) if retryable else None,
+            )
+            logger.warning(
+                "worker_calendar_cleanup_failed",
+                job_id=job.id,
+                retryable=retryable,
+            )
+            return
+
+        await mark_done(session, job)
+        logger.info(
+            "worker_calendar_cleanup_done",
+            job_id=job.id,
+            business_slug=job.business_slug,
+        )
 
     async def _handle_outbound(self, session: AsyncSession, job: Job) -> None:
         business = self._business(job)
@@ -160,7 +219,7 @@ class Worker:
                 )
                 return
 
-        token = self._settings.whatsapp_access_token
+        token = self._token_for(business)
         if token is None:
             await mark_failed(session, job, error="whatsapp_access_token_missing")
             logger.error("worker_missing_access_token", job_id=job.id)
@@ -170,7 +229,7 @@ class Worker:
         try:
             message_id = await self._sender.send(
                 phone_number_id=business.phone_number_id,
-                access_token=token.get_secret_value(),
+                access_token=token,
                 payload=body,
             )
         except WhatsAppError as exc:
@@ -254,6 +313,30 @@ class Worker:
                 return
             if command == "export":
                 await self._lgpd_export(session, business, job, message)
+                return
+
+            consent = consent_command(text)
+            if consent is not None:
+                await set_marketing_opt_out(
+                    session,
+                    conversation,
+                    opted_out=consent == "opt_out",
+                    now=datetime.now(UTC),
+                )
+                confirmation = (
+                    "Pronto. Você não receberá mais mensagens de reativação. "
+                    "Se mudar de ideia, é só pedir."
+                    if consent == "opt_out"
+                    else "Pronto. Você voltou a receber mensagens de reativação."
+                )
+                await self._send_direct(business, message.from_, confirmation)
+                await mark_done(session, job)
+                logger.info(
+                    "worker_marketing_consent",
+                    job_id=job.id,
+                    business_slug=business.slug,
+                    consent=consent,
+                )
                 return
 
         if conversation.state != BOT_STATE:
@@ -455,6 +538,30 @@ class Worker:
             )
             return None
 
+    def _token_for(self, business: BusinessConfig) -> str | None:
+        env_name = business.whatsapp_token_env
+        if env_name == "WHATSAPP_ACCESS_TOKEN" and self._settings.whatsapp_access_token:
+            value = self._settings.whatsapp_access_token.get_secret_value().strip()
+            return value or None
+        value = os.environ.get(env_name, "").strip()
+        return value or None
+
+    async def _maybe_purge(self) -> None:
+        now = datetime.now(UTC)
+        if self._last_purge is not None and now - self._last_purge < timedelta(
+            hours=self._settings.retention_interval_hours
+        ):
+            return
+        try:
+            async with self._session_factory() as session:
+                result = await purge_expired_data(session, self._settings, now=now)
+                await session.commit()
+        except Exception:
+            logger.exception("worker_retention_failed")
+            return
+        self._last_purge = now
+        logger.info("worker_retention", **result)
+
     async def _lgpd_delete(
         self,
         session: AsyncSession,
@@ -517,7 +624,7 @@ class Worker:
         wa_id: str,
         body: str,
     ) -> None:
-        token = self._settings.whatsapp_access_token
+        token = self._token_for(business)
         if token is None:
             logger.error("worker_missing_access_token_direct", business_slug=business.slug)
             return
@@ -527,7 +634,7 @@ class Worker:
         try:
             await self._sender.send(
                 phone_number_id=business.phone_number_id,
-                access_token=token.get_secret_value(),
+                access_token=token,
                 payload=payload,
             )
         except Exception:
@@ -547,6 +654,7 @@ def _message_text(message: InboundMessage) -> str | None:
 
 
 async def main() -> None:
+    load_dotenv()
     settings = get_settings()
     configure_logging(level=settings.log_level, json_logs=settings.log_json)
 

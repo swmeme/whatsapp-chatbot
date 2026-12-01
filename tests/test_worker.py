@@ -5,14 +5,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import yaml
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from tests.fakes import FakeLLM
+from tests.fakes import FakeCalendar, FakeLLM
 
 from app.agent.llm import LLMResponse, ToolCall
 from app.core.config import Settings
 from app.db.models import Conversation, Job, LlmUsage, Message
 from app.db.queue import enqueue
+from app.domain.calendar import CalendarEvent
+from app.services.appointments import CALENDAR_CLEANUP_JOB
 from app.services.business_config import BusinessRegistry
 from app.services.messages import record_inbound
 from app.services.outbox import TextOutbound, enqueue_outbound
@@ -68,6 +71,7 @@ def _worker(
     sender: FakeSender,
     *,
     llm: FakeLLM | None = None,
+    calendar: FakeCalendar | None = None,
 ) -> Worker:
     return Worker(
         settings=settings,
@@ -75,6 +79,7 @@ def _worker(
         session_factory=session_factory,
         sender=sender,
         llm=llm,
+        calendar=calendar,
     )
 
 
@@ -480,3 +485,131 @@ async def test_budget_exceeded_hands_off(
 
     outbound = [job for job in await _jobs(session_factory) if job.kind == "outbound_message"]
     assert len(outbound) == 2
+
+
+async def test_opt_out_command_sets_marketing_opt_out(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    await _enqueue_inbound(session_factory, body="parar mensagens")
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=FakeLLM([]))
+    await worker.run_once()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.marketing_opt_out_at is not None
+    assert len(sender.calls) == 1
+    assert "reativação" in sender.calls[0]["payload"]["text"]["body"]
+
+
+async def test_opt_in_command_clears_marketing_opt_out(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+        assert conversation is not None
+        conversation.marketing_opt_out_at = datetime.now(UTC)
+        await session.commit()
+
+    await _enqueue_inbound(session_factory, body="quero receber")
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=FakeLLM([]))
+    await worker.run_once()
+
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+    assert conversation is not None
+    assert conversation.marketing_opt_out_at is None
+
+
+async def test_business_token_env_is_used(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+    monkeypatch,
+) -> None:
+    settings = _settings(tmp_path)
+    config_path = settings.business_config_dir / "barbearia.yaml"
+    data = yaml.safe_load(config_path.read_text(encoding="utf-8"))
+    data["whatsapp_token_env"] = "WHATSAPP_TOKEN_TEST"
+    config_path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    monkeypatch.setenv("WHATSAPP_TOKEN_TEST", "tenant-token")
+
+    await _add_conversation(session_factory, datetime.now(UTC))
+    await _enqueue(session_factory)
+    sender = FakeSender()
+
+    worker = _worker(settings, session_factory, sender)
+    await worker.run_once()
+
+    assert sender.calls[0]["access_token"] == "tenant-token"
+
+
+async def test_worker_retention_removes_old_messages(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(session_factory, datetime.now(UTC))
+    async with session_factory() as session:
+        conversation = await session.scalar(select(Conversation))
+        assert conversation is not None
+        session.add(
+            Message(
+                business_slug=BUSINESS,
+                conversation_id=conversation.id,
+                wa_message_id="wamid.old",
+                direction="inbound",
+                role="user",
+                content="antiga",
+                created_at=datetime.now(UTC) - timedelta(days=30),
+            )
+        )
+        await session.commit()
+
+    worker = _worker(
+        _settings(tmp_path, data_retention_days=1),
+        session_factory,
+        FakeSender(),
+    )
+    await worker._maybe_purge()
+
+    async with session_factory() as session:
+        message = await session.scalar(select(Message))
+    assert message is None
+
+
+async def test_calendar_cleanup_job_deletes_event(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    now = datetime.now(UTC)
+    calendar = FakeCalendar(
+        events=[CalendarEvent(id="evt-1", start=now, end=now + timedelta(minutes=30))]
+    )
+    async with session_factory() as session:
+        await enqueue(
+            session,
+            dedupe_key="calendar-cleanup:evt-1",
+            business_slug=BUSINESS,
+            kind=CALENDAR_CLEANUP_JOB,
+            payload={"calendar_id": "calendar-id", "event_id": "evt-1"},
+        )
+        await session.commit()
+
+    worker = _worker(
+        _settings(tmp_path),
+        session_factory,
+        FakeSender(),
+        calendar=calendar,
+    )
+    await worker.run_once()
+
+    assert "evt-1" in calendar.deleted
+    job = await _get_job(session_factory)
+    assert job.status == "done"

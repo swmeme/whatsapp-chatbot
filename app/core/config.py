@@ -65,6 +65,7 @@ class Settings(BaseSettings):
     antispam_max_messages_per_minute: int = Field(default=10, ge=1, le=100)
     antispam_window_seconds: int = Field(default=60, ge=10, le=600)
     data_retention_days: int = Field(default=365, ge=1, le=3650)
+    retention_interval_hours: int = Field(default=24, ge=1, le=168)
 
     @field_validator(
         "whatsapp_app_secret",

@@ -5,6 +5,7 @@ timezone: America/Sao_Paulo
 currency: BRL
 address: Rua das Flores, 123 - Centro, São Paulo/SP
 phone_number_id: "123456789012345"
+whatsapp_token_env: WHATSAPP_ACCESS_TOKEN
 owner_wa_id: "5511999999999"
 google_calendar_id: "barbearia-do-joao@group.calendar.google.com"
 assistant_name: Assistente virtual da Barbearia do João

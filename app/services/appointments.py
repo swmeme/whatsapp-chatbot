@@ -34,6 +34,7 @@ PENDING_SYNC = "pending"
 SYNCED = "synced"
 SYNC_FAILED = "failed"
 NOT_CONFIGURED = "not_configured"
+CALENDAR_CLEANUP_JOB = "calendar_cleanup"
 
 
 class AppointmentError(Exception):

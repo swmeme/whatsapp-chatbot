@@ -136,6 +136,34 @@ async def test_delete_removes_personal_data(
             assert count == 0, model.__name__
 
 
+async def test_delete_queues_calendar_cleanup_when_google_fails(
+    session_factory: async_sessionmaker[AsyncSession],
+    business: BusinessConfig,
+) -> None:
+    await _seed(session_factory, business)
+    async with session_factory() as session:
+        appointment = await session.scalar(select(Appointment))
+        assert appointment is not None
+        appointment.calendar_event_id = "evt-1"
+        await session.commit()
+
+    calendar = FakeCalendar(fail_delete=True)
+    async with session_factory() as session:
+        result = await delete_customer_data(
+            session,
+            business,
+            calendar,
+            WA_ID,
+            now=NOW,
+        )
+        await session.commit()
+
+    assert result["calendar_cleanup"] == 1
+    async with session_factory() as session:
+        jobs = list(await session.scalars(select(Job)))
+    assert any(job.kind == "calendar_cleanup" for job in jobs)
+
+
 async def test_purge_removes_old_data(
     session_factory: async_sessionmaker[AsyncSession],
     business: BusinessConfig,

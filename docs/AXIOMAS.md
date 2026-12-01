@@ -1,7 +1,9 @@
 # Axiomas do projeto
 
 > **Recepcionista virtual de WhatsApp para negócios de beleza**
-> Documento vivo. Última atualização: **27/11/2026**.
+> Documento vivo. Última atualização: **01/12/2026**.
+>
+> Plano de evolução para SaaS, modo dono e multiempresa: [`PLANO_SAAS.md`](PLANO_SAAS.md).
 >
 > Este arquivo é a constituição do projeto. Se uma decisão futura contrariar um axioma,
 > a discussão vem antes da mudança — e o documento é atualizado junto.
@@ -236,6 +238,17 @@ Meta Cloud API ──webhook assinado──▶ FastAPI
 - **Sem n8n:** o plano original sugeria n8n; a decisão é código Python pela testabilidade,
   versionamento, controle de custo e ausência de lock-in de low-code.
 
+### Números e papéis
+
+- Cada negócio tem **seu próprio número** de bot (chip/contato oficial).
+- O dono conversa com esse número usando o **WhatsApp pessoal dele**, que é outro número.
+- O mesmo número do negócio atende clientes e dono; o papel é decidido por `wa_id`:
+  `owner_wa_id` é dono, os demais são clientes.
+- O bot nunca compartilha o número pessoal do dono e nunca deixa o dono usar o mesmo
+  número no app e na Cloud API ao mesmo tempo.
+- Para várias empresas, cada uma tem seu número, seu `phone_number_id`, seu
+  `owner_wa_id` e seu token; o backend é um só, com `business_slug` separando os dados.
+
 ### Tabelas atuais ou planejadas
 
 | Tabela | Papel |
@@ -419,7 +432,7 @@ continuar em FastAPI.
 
 ---
 
-## 14. Estado em 27/11/2026
+## 14. Estado em 01/12/2026
 
 ### Concluído
 
@@ -430,13 +443,15 @@ continuar em FastAPI.
 - Etapa 4: Google Calendar, disponibilidade, booking, remarcação e cancelamento.
 - Etapa 5: agente com tool calling, memória por janela, handoff e alerta ao dono.
 - Etapa 6: resumo de conversa, orçamento de LLM com alertas, antispam e LGPD.
-- **102 testes**, `ruff` e `mypy` verdes.
-- Migrações `0001` a `0005` aplicadas.
+- Etapa 7 (hardening): token de WhatsApp por empresa via `whatsapp_token_env`, opt-out,
+  retenção automática, backup, exportação completa e limpeza de evento Google.
+- **114 testes**, `ruff` e `mypy` verdes.
+- Migrações `0001` a `0006` aplicadas.
 - Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
 
 ### Em andamento
 
-- Nenhuma etapa em andamento. A próxima é o simulador local, deploy e documentação final.
+- Nenhuma etapa em andamento. A próxima é o **modo dono no mesmo número**.
 
 ### Pendências externas
 
@@ -449,9 +464,12 @@ continuar em FastAPI.
 
 ### Próximas etapas
 
-1. simulador local, deploy e documentação final;
-2. contratos, aviso de privacidade e DPA;
-3. dashboard e SaaS self-service, quando validados comercialmente.
+1. modo dono no mesmo número, com ferramentas operacionais;
+2. credenciais e onboarding multiempresa;
+3. piloto assistido com um negócio;
+4. dashboard/inbox do dono;
+5. contratos, aviso de privacidade e DPA;
+6. SaaS self-service quando validado comercialmente.
 
 ---
 

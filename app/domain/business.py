@@ -15,6 +15,7 @@ SLUG_PATTERN = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 PHONE_NUMBER_ID_PATTERN = re.compile(r"^[0-9]{5,30}$")
 WA_ID_PATTERN = re.compile(r"^[1-9][0-9]{7,14}$")
 CURRENCY_PATTERN = re.compile(r"^[A-Z]{3}$")
+ENV_NAME_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]{2,80}$")
 
 
 class BusinessConfigError(ValueError):
@@ -115,6 +116,7 @@ class BusinessConfig(BaseModel):
     currency: str = "BRL"
     address: str = Field(min_length=1, max_length=300)
     phone_number_id: str
+    whatsapp_token_env: str = "WHATSAPP_ACCESS_TOKEN"
     owner_wa_id: str
     google_calendar_id: str | None = None
     assistant_name: str = Field(min_length=1, max_length=120)
@@ -158,6 +160,13 @@ class BusinessConfig(BaseModel):
     def validate_phone_number_id(cls, value: str) -> str:
         if not PHONE_NUMBER_ID_PATTERN.fullmatch(value):
             raise ValueError("must contain only digits")
+        return value
+
+    @field_validator("whatsapp_token_env")
+    @classmethod
+    def validate_whatsapp_token_env(cls, value: str) -> str:
+        if not ENV_NAME_PATTERN.fullmatch(value):
+            raise ValueError("must be an uppercase environment variable name")
         return value
 
     @field_validator("owner_wa_id")

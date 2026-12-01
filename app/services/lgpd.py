@@ -11,9 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.db.models import Appointment, Conversation, Job, Message, WebhookEvent
+from app.db.queue import enqueue
 from app.domain.business import BusinessConfig
 from app.domain.calendar import CalendarGateway
-from app.services.appointments import CONFIRMED, cancel_appointment
+from app.services.appointments import (
+    CALENDAR_CLEANUP_JOB,
+    CONFIRMED,
+    cancel_appointment,
+)
 from app.services.conversations import as_utc, get_conversation
 from app.services.outbox import OUTBOUND_MESSAGE_JOB
 from app.services.webhook_ingest import INBOUND_MESSAGE_JOB
@@ -124,6 +129,7 @@ async def delete_customer_data(
     )
 
     cancelled = 0
+    calendar_cleanup = 0
     appointments = list(
         await session.scalars(
             select(Appointment).where(
@@ -144,10 +150,24 @@ async def delete_customer_data(
             )
             cancelled += 1
         except Exception:
+            event_id = appointment.calendar_event_id
+            if event_id and business.google_calendar_id:
+                await enqueue(
+                    session,
+                    dedupe_key=f"calendar-cleanup:{event_id}",
+                    business_slug=business.slug,
+                    kind=CALENDAR_CLEANUP_JOB,
+                    payload={
+                        "calendar_id": business.google_calendar_id,
+                        "event_id": event_id,
+                    },
+                )
+                calendar_cleanup += 1
             logger.warning(
                 "lgpd_appointment_cancel_failed",
                 business_slug=business.slug,
                 appointment_id=appointment.id,
+                cleanup_queued=bool(event_id),
             )
 
     message_count = 0
@@ -208,6 +228,7 @@ async def delete_customer_data(
         events=event_count,
         jobs=job_count,
         cancelled=cancelled,
+        calendar_cleanup=calendar_cleanup,
     )
     return {
         "messages": message_count,
@@ -215,6 +236,7 @@ async def delete_customer_data(
         "events": event_count,
         "jobs": job_count,
         "cancelled": cancelled,
+        "calendar_cleanup": calendar_cleanup,
     }
 
 

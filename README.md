@@ -5,6 +5,8 @@ implementado por etapas; esta é a base inicial.
 
 > **Antes de mudar arquitetura, escopo ou regra de negócio, leia
 > [`docs/AXIOMAS.md`](docs/AXIOMAS.md).** Ele registra as decisões e os limites do projeto.
+> O plano de evolução para SaaS, modo dono e multiempresa está em
+> [`docs/PLANO_SAAS.md`](docs/PLANO_SAAS.md).
 
 ## Requisitos
 
@@ -162,9 +164,11 @@ Regras implementadas:
 - **Sem PII nos logs**: o worker registra `business_slug`, `job_id` e o id da mensagem do
   provedor, nunca o telefone ou o texto do cliente.
 
-O token de acesso é global nesta fase (`WHATSAPP_ACCESS_TOKEN`). Para o SaaS
-multi-tenant, a evolução natural é guardar credenciais por negócio no banco, cifradas,
-com rotação — o worker já resolve o `phone_number_id` pelo YAML do negócio.
+O token é resolvido por negócio pelo campo `whatsapp_token_env` do YAML. O padrão é
+`WHATSAPP_ACCESS_TOKEN`; para várias empresas, defina variáveis como
+`WHATSAPP_TOKEN_EMPRESA_A` e `WHATSAPP_TOKEN_EMPRESA_B` no ambiente e aponte cada YAML para
+a variável certa. O App Secret continua sendo de um único app Meta (modelo Tech Provider).
+A evolução é guardar o token cifrado no banco, com rotação.
 
 ## Agente e ferramentas
 
@@ -246,14 +250,27 @@ texto livre ao dono, o que só funciona se a janela de 24h do dono estiver abert
 Comandos reconhecidos no WhatsApp:
 
 - `apagar meus dados` / `excluir meus dados` / `/lgpd excluir`;
-- `exportar meus dados` / `/lgpd exportar`.
+- `exportar meus dados` / `/lgpd exportar`;
+- `parar mensagens` / `sair da lista` / `/opt-out`;
+- `quero receber` / `/opt-in`.
 
 A exclusão remove mensagens, conversa, agendamentos, eventos de webhook e jobs daquele
-cliente; agendamentos futuros são cancelados na agenda antes da remoção. A exportação
-devolve um JSON com conversa, mensagens e agendamentos; se ficar grande demais para uma
-mensagem, é truncada e o restante pode ser obtido pelo suporte.
+cliente. Agendamentos futuros são cancelados na agenda; se o Google falhar, um job de
+`calendar_cleanup` é criado para tentar remover o evento depois. A exportação devolve um
+JSON com conversa, mensagens e agendamentos; se ficar grande demais para uma mensagem, é
+truncada. Para a versão completa:
+
+```bash
+python -m app.cli maintenance export --business barbearia-do-joao --wa-id 5511999999999
+```
+
+O opt-out é de **marketing/reativação**. O cliente ainda pode iniciar uma conversa
+transacional; o pedido fica registrado em `marketing_opt_out_at`.
 
 **Retenção**
+
+O worker executa a retenção automaticamente a cada `RETENTION_INTERVAL_HOURS` (padrão 24h).
+Também é possível rodar manualmente:
 
 ```bash
 python -m app.cli maintenance purge --days 365
@@ -262,6 +279,15 @@ python -m app.cli maintenance purge --days 365
 Remove mensagens, eventos de webhook e conversas antigas conforme
 `DATA_RETENTION_DAYS`. Agendamentos são preservados como registro do negócio; a exclusão
 individual remove os dados do cliente.
+
+**Backup**
+
+```bash
+python -m app.cli maintenance backup
+```
+
+Gera um arquivo consistente em `backups/`. O diretório é ignorado pelo Git. Teste a
+restauração periodicamente e mantenha uma cópia fora da VPS.
 
 ## Docker Compose
 
@@ -294,6 +320,9 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Agente, ferramentas e processamento de mensagens recebidas
 - [x] Memória por janela, transferência humana e alerta ao dono
 - [x] Resumo de conversa, limites de custo, antispam e LGPD
+- [x] Hardening: opt-out, retenção automática, backup, exportação completa e limpeza Google
+- [ ] Modo dono no mesmo número (ver `docs/PLANO_SAAS.md`)
+- [ ] Credenciais e onboarding multiempresa
 - [ ] Simulador, deploy e documentação final
-- [ ] Dashboard web responsivo (fase 2)
-- [ ] SaaS self-service com login e cobrança (fase 3)
+- [ ] Dashboard web responsivo para o dono
+- [ ] SaaS self-service com login e cobrança
