@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Manual prático para configurar e testar a recepcionista virtual de WhatsApp.">
+  <title>Manual de teste real — Recepcionista WhatsApp</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip" href="#conteudo">Pular para o conteúdo</a>
+
+  <header class="hero">
+    <div class="hero__glow"></div>
+    <p class="eyebrow">Manual operacional · versão 1</p>
+    <h1>Do zero ao primeiro<br><span>atendimento real</span></h1>
+    <p class="lead">
+      Guia prático para configurar Meta, Google Calendar, LLM e testar o bot
+      no seu computador ou VPS. Use dados reais só no <code>.env</code> e no
+      <code>secrets/</code>.
+    </p>
+    <div class="hero__actions">
+      <a class="button" href="#meta">Começar pela Meta</a>
+      <a class="button button--ghost" href="#simulador">Testar sem WhatsApp</a>
+    </div>
+    <div class="hero__meter" aria-hidden="true"><span></span></div>
+  </header>
+
+  <nav class="toc" aria-label="Sumário">
+    <a href="#antes">Antes de começar</a>
+    <a href="#meta">1. Meta</a>
+    <a href="#google">2. Google</a>
+    <a href="#llm">3. LLM</a>
+    <a href="#env">4. .env</a>
+    <a href="#negocio">5. Negócio</a>
+    <a href="#simulador">6. Simulador</a>
+    <a href="#whatsapp">7. WhatsApp real</a>
+    <a href="#roteiro">8. Roteiro</a>
+    <a href="#problemas">Problemas</a>
+  </nav>
+
+  <main id="conteudo">
+    <section id="antes" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">00</span>
+        <div>
+          <p class="eyebrow">Checklist</p>
+          <h2>Antes de começar</h2>
+        </div>
+      </div>
+      <p>
+        Você não precisa configurar tudo de uma vez. A ordem abaixo evita perder
+        tempo com um erro escondido atrás de outro.
+      </p>
+      <div class="checks">
+        <label><input type="checkbox"> Conta no Meta for Developers</label>
+        <label><input type="checkbox"> Chip/número que será o bot</label>
+        <label><input type="checkbox"> Agenda Google do negócio</label>
+        <label><input type="checkbox"> Chave de API do LLM</label>
+        <label><input type="checkbox"> Python 3.12 e o projeto rodando</label>
+      </div>
+      <div class="callout callout--warn">
+        <strong>Nunca cole chaves no chat, em print, issue ou commit.</strong>
+        Elas vão direto para o <code>.env</code> da máquina.
+      </div>
+    </section>
+
+    <section id="meta" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">01</span>
+        <div>
+          <p class="eyebrow">WhatsApp Cloud API</p>
+          <h2>Meta: app, número e token</h2>
+        </div>
+      </div>
+
+      <ol class="timeline">
+        <li>
+          <h3>Abra o painel de apps</h3>
+          <p>
+            Acesse <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">developers.facebook.com/apps</a>
+            e selecione seu app.
+          </p>
+        </li>
+        <li>
+          <h3>Encontre o caso de uso do WhatsApp</h3>
+          <p>
+            No menu da esquerda, clique em <strong>Casos de uso</strong> (ícone de lápis)
+            → <strong>Conectar com clientes pelo WhatsApp</strong> → <strong>Personalizar</strong>.
+          </p>
+          <p class="muted">
+            Se o WhatsApp não aparecer, use <strong>Adicionar produto</strong> → WhatsApp
+            e volte para o caso de uso.
+          </p>
+        </li>
+        <li>
+          <h3>Abra a Configuração da API</h3>
+          <p>
+            No submenu, clique em <strong>Configuração da API</strong> / <strong>API Setup</strong>.
+            É aqui que ficam o número de teste, o token e o Phone Number ID.
+          </p>
+        </li>
+        <li>
+          <h3>Adicione seu celular como destinatário</h3>
+          <p>
+            No campo <strong>To / Para</strong>, adicione seu WhatsApp com DDI e DDD.
+            A Meta envia um código; confirme no celular.
+          </p>
+        </li>
+        <li>
+          <h3>Copie os dados para o .env</h3>
+          <table>
+            <thead><tr><th>Dado</th><th>Onde encontrar</th><th>Vai para</th></tr></thead>
+            <tbody>
+              <tr><td>Phone Number ID</td><td>API Setup</td><td><code>phone_number_id</code> no YAML</td></tr>
+              <tr><td>Access Token temporário</td><td>API Setup</td><td><code>WHATSAPP_ACCESS_TOKEN</code></td></tr>
+              <tr><td>App Secret</td><td>App Settings → Basic → Show</td><td><code>WHATSAPP_APP_SECRET</code></td></tr>
+              <tr><td>Verify Token</td><td>Você inventa</td><td><code>WHATSAPP_VERIFY_TOKEN</code></td></tr>
+            </tbody>
+          </table>
+        </li>
+        <li>
+          <h3>Teste o número de teste</h3>
+          <p>
+            Envie uma mensagem pelo painel para o seu celular. Se chegar, o número
+            de teste está pronto. Ele serve para validação; para produção, use o chip
+            real e conclua a verificação do negócio.
+          </p>
+        </li>
+      </ol>
+
+      <details class="accordion">
+        <summary>O que é cada token?</summary>
+        <p><strong>App Secret:</strong> valida a assinatura do webhook.</p>
+        <p><strong>Verify Token:</strong> string que você cria e cola nos dois lados.</p>
+        <p><strong>Access Token:</strong> autoriza o envio de mensagens.</p>
+        <p><strong>Phone Number ID:</strong> ID interno do número, não é o telefone.</p>
+      </details>
+    </section>
+
+    <section id="google" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">02</span>
+        <div>
+          <p class="eyebrow">Agenda</p>
+          <h2>Google Calendar</h2>
+        </div>
+      </div>
+
+      <ol class="timeline">
+        <li>
+          <h3>Crie o projeto</h3>
+          <p>
+            Abra <a href="https://console.cloud.google.com/" target="_blank" rel="noopener">console.cloud.google.com</a>,
+            crie ou selecione um projeto.
+          </p>
+        </li>
+        <li>
+          <h3>Ative a API</h3>
+          <p>
+            <strong>APIs &amp; Services → Library</strong> → procure
+            <strong>Google Calendar API</strong> → <strong>Enable</strong>.
+          </p>
+        </li>
+        <li>
+          <h3>Crie a service account</h3>
+          <p>
+            <strong>IAM &amp; Admin → Service Accounts → Create Service Account</strong>.
+            Nome sugerido: <code>whatsapp-bot</code>. Pode pular permissões.
+          </p>
+        </li>
+        <li>
+          <h3>Baixe a chave JSON</h3>
+          <p>
+            Entre na service account → <strong>Keys → Add key → Create new key → JSON</strong>.
+            Salve em <code>secrets/google-service-account.json</code>.
+          </p>
+        </li>
+        <li>
+          <h3>Compartilhe a agenda</h3>
+          <p>
+            Copie o e-mail <code>...iam.gserviceaccount.com</code>. No
+            <a href="https://calendar.google.com/" target="_blank" rel="noopener">Google Calendar</a>,
+            abra a agenda → <strong>Configurações e compartilhamento</strong> →
+            adicione o e-mail com <strong>Fazer alterações nos eventos</strong>.
+          </p>
+        </li>
+        <li>
+          <h3>Copie o Calendar ID</h3>
+          <p>
+            Ainda nas configurações, em <strong>Integrar agenda</strong>, copie o
+            <strong>ID da agenda</strong> para o YAML do negócio.
+          </p>
+        </li>
+      </ol>
+    </section>
+
+    <section id="llm" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">03</span>
+        <div>
+          <p class="eyebrow">Inteligência</p>
+          <h2>Escolha a LLM</h2>
+        </div>
+      </div>
+      <p>
+        Você não baixa nem instala o modelo. O bot chama uma API pela internet.
+        O pacote Python já está nas dependências.
+      </p>
+      <div class="grid">
+        <article class="card">
+          <h3>OpenAI</h3>
+          <p>Mais simples para o primeiro teste.</p>
+          <p><a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener">Criar API key</a></p>
+          <pre><code>LLM_API_KEY=...
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini</code></pre>
+        </article>
+        <article class="card">
+          <h3>Outro compatível</h3>
+          <p>DeepInfra e similares mudam apenas URL, modelo e chave.</p>
+          <pre><code>LLM_API_KEY=...
+LLM_BASE_URL=URL_DO_PROVEDOR
+LLM_MODEL=ID_DO_MODELO</code></pre>
+        </article>
+      </div>
+      <div class="callout">
+        Comece com limite diário baixo em <code>LLM_DAILY_TOKEN_LIMIT</code> e aumente
+        depois de medir o custo por conversa.
+      </div>
+    </section>
+
+    <section id="env" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">04</span>
+        <div>
+          <p class="eyebrow">Configuração</p>
+          <h2>Preencha o <code>.env</code></h2>
+        </div>
+      </div>
+      <p>
+        O <code>.env</code> é um arquivo de texto na raiz do projeto. Formato:
+        <code>NOME=valor</code>, sem aspas e sem espaço em volta do <code>=</code>.
+      </p>
+      <pre><code>APP_ENV=development
+DATABASE_URL=sqlite+aiosqlite:///./data/app.db
+BUSINESS_CONFIG_DIR=./config/businesses
+
+WHATSAPP_APP_SECRET=...
+WHATSAPP_VERIFY_TOKEN=uma-string-sua
+WHATSAPP_ACCESS_TOKEN=...
+
+GOOGLE_SERVICE_ACCOUNT_FILE=./secrets/google-service-account.json
+
+LLM_API_KEY=...
+LLM_BASE_URL=https://api.openai.com/v1
+LLM_MODEL=gpt-4.1-mini</code></pre>
+      <table>
+        <thead><tr><th>Variável</th><th>De onde vem</th></tr></thead>
+        <tbody>
+          <tr><td>WHATSAPP_APP_SECRET</td><td>Meta → App Settings → Basic</td></tr>
+          <tr><td>WHATSAPP_VERIFY_TOKEN</td><td>Você inventa; use o mesmo na Meta</td></tr>
+          <tr><td>WHATSAPP_ACCESS_TOKEN</td><td>Meta → API Setup</td></tr>
+          <tr><td>GOOGLE_SERVICE_ACCOUNT_FILE</td><td>Caminho do JSON baixado</td></tr>
+          <tr><td>LLM_API_KEY</td><td>Provedor do LLM</td></tr>
+        </tbody>
+      </table>
+      <div class="callout callout--warn">
+        <code>.env</code> e <code>secrets/</code> são ignorados pelo Git. Não force o commit.
+      </div>
+    </section>
+
+    <section id="negocio" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">05</span>
+        <div>
+          <p class="eyebrow">Negócio</p>
+          <h2>Crie o YAML do negócio</h2>
+        </div>
+      </div>
+      <p>O jeito mais rápido é o comando interativo:</p>
+      <pre><code>python -m app.cli business init</code></pre>
+      <p>Depois edite serviços, preços, profissionais e horários. Campos principais:</p>
+      <pre><code>phone_number_id: "PHONE_NUMBER_ID_DA_META"
+whatsapp_token_env: WHATSAPP_ACCESS_TOKEN
+owner_wa_id: "5511999999999"
+google_calendar_id: "SEU_CALENDAR_ID"
+
+payment_mode: none
+pay_now_discount_percent: 0
+pix_key: ""
+payment_link: ""
+
+reminder_day_before_template: ""
+reminder_30m_template: ""</code></pre>
+      <p>
+        <code>owner_wa_id</code> é o WhatsApp pessoal do dono, diferente do chip do bot.
+        O dono conversa com o chip a partir do número pessoal.
+      </p>
+      <pre><code>python -m app.cli business validate secrets/minha-barbearia.yaml
+python -m app.cli business import secrets/minha-barbearia.yaml
+python -m app.cli business doctor</code></pre>
+    </section>
+
+    <section id="simulador" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">06</span>
+        <div>
+          <p class="eyebrow">Sem Meta</p>
+          <h2>Teste o agente localmente</h2>
+        </div>
+      </div>
+      <p>
+        O simulador envia uma mensagem direto ao agente e imprime a resposta.
+        Ele usa o LLM e, se configurado, o Google Calendar. Nenhuma mensagem
+        sai pela Meta.
+      </p>
+      <pre><code>python -m app.cli business simulate \
+  --business barbearia-do-joao \
+  --wa-id 5511888888888 \
+  --message "Oi, quais serviços vocês têm?"</code></pre>
+      <p>Para simular o dono:</p>
+      <pre><code>python -m app.cli business simulate \
+  --business barbearia-do-joao \
+  --wa-id 5511999999999 \
+  --as owner \
+  --message "Qual a agenda de hoje?"</code></pre>
+      <div class="callout">
+        Se o agendamento criar evento real na agenda, o Google Calendar já está
+        funcionando. Use um horário livre e cancele depois.
+      </div>
+    </section>
+
+    <section id="whatsapp" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">07</span>
+        <div>
+          <p class="eyebrow">Produção assistida</p>
+          <h2>Teste real pelo WhatsApp</h2>
+        </div>
+      </div>
+      <ol class="timeline">
+        <li>
+          <h3>Suba API e worker</h3>
+          <pre><code>alembic upgrade head
+uvicorn app.main:app --host 127.0.0.1 --port 8000</code></pre>
+          <p>Em outro terminal:</p>
+          <pre><code>python -m app.worker</code></pre>
+        </li>
+        <li>
+          <h3>Abra um túnel HTTPS</h3>
+          <p>
+            Cloudflare Tunnel:
+            <code>cloudflared tunnel --url http://localhost:8000</code><br>
+            ou ngrok: <code>ngrok http 8000</code>.
+          </p>
+          <p class="muted">
+            A Meta não entrega webhook em localhost. O túnel resolve o HTTPS do teste.
+          </p>
+        </li>
+        <li>
+          <h3>Configure o webhook na Meta</h3>
+          <p>
+            <strong>WhatsApp → Configuration → Webhook</strong>.<br>
+            Callback: <code>https://SUA-URL/webhooks/whatsapp</code><br>
+            Verify Token: o mesmo do <code>.env</code>.<br>
+            Assine o campo <strong>messages</strong>.
+          </p>
+        </li>
+        <li>
+          <h3>Mande a primeira mensagem</h3>
+          <p>
+            Do seu celular para o número de teste/chip, envie:
+            <code>Oi, quais serviços vocês têm?</code>
+          </p>
+        </li>
+      </ol>
+      <div class="callout callout--warn">
+        Lembretes e alertas fora da janela de 24h exigem templates aprovados.
+        Crie os templates no
+        <a href="https://business.facebook.com/latest/whatsapp_manager/message_templates/" target="_blank" rel="noopener">WhatsApp Manager</a>.
+      </div>
+    </section>
+
+    <section id="roteiro" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">08</span>
+        <div>
+          <p class="eyebrow">Aceite</p>
+          <h2>Roteiro de teste</h2>
+        </div>
+      </div>
+      <div class="checks">
+        <label><input type="checkbox"> Perguntar serviços e preços</label>
+        <label><input type="checkbox"> Consultar horários de amanhã</label>
+        <label><input type="checkbox"> Agendar e conferir evento na agenda</label>
+        <label><input type="checkbox"> Responder CONFIRMO</label>
+        <label><input type="checkbox"> Avisar atraso e ver alerta do dono</label>
+        <label><input type="checkbox"> Remarcar e cancelar</label>
+        <label><input type="checkbox"> Pedir humano e ver handoff</label>
+        <label><input type="checkbox"> Exportar dados</label>
+        <label><input type="checkbox"> Apagar dados por último</label>
+      </div>
+      <p class="muted">
+        Confira também: <code>business doctor</code>, logs do worker, tabela
+        <code>jobs</code>, eventos da agenda e alertas em <code>owner_alert_logs</code>.
+      </p>
+    </section>
+
+    <section id="problemas" class="section reveal">
+      <div class="section__head">
+        <span class="step-number">09</span>
+        <div>
+          <p class="eyebrow">Diagnóstico</p>
+          <h2>Problemas comuns</h2>
+        </div>
+      </div>
+      <details class="accordion">
+        <summary>O webhook não verifica</summary>
+        <p>Confira o Verify Token, a URL HTTPS e se a API está no ar em <code>/health</code>.</p>
+      </details>
+      <details class="accordion">
+        <summary>Mensagem chega, mas o bot não responde</summary>
+        <p>Veja o worker: <code>LLM_API_KEY</code>, <code>jobs</code>, logs e <code>llm_not_configured</code>.</p>
+      </details>
+      <details class="accordion">
+        <summary>Agenda indisponível</summary>
+        <p>Confirme o JSON da service account, o compartilhamento da agenda e o Calendar ID.</p>
+      </details>
+      <details class="accordion">
+        <summary>Pagamento não aparece</summary>
+        <p>Verifique <code>payment_mode</code>, <code>pix_key</code>/<code>payment_link</code> e se o dono tem número distinto.</p>
+      </details>
+    </section>
+  </main>
+
+  <footer>
+    <p>Recepcionista virtual de WhatsApp · manual operacional</p>
+    <p class="muted">Use dados fictícios em demonstrações até contratos e LGPD estarem fechados.</p>
+  </footer>
+</body>
+</html>

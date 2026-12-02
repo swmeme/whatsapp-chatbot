@@ -6,7 +6,8 @@ implementado por etapas; esta é a base inicial.
 > **Antes de mudar arquitetura, escopo ou regra de negócio, leia
 > [`docs/AXIOMAS.md`](docs/AXIOMAS.md).** Ele registra as decisões e os limites do projeto.
 > O plano de evolução para SaaS, modo dono e multiempresa está em
-> [`docs/PLANO_SAAS.md`](docs/PLANO_SAAS.md).
+> [`docs/PLANO_SAAS.md`](docs/PLANO_SAAS.md). O passo a passo visual de teste está em
+> [`docs/manual/index.html`](docs/manual/index.html).
 
 ## Requisitos
 
@@ -58,7 +59,38 @@ python -m app.cli business import examples/barbearia.yaml --replace
 
 # Lista os negócios instalados
 python -m app.cli business list
+
+# Cria um YAML inicial para um novo negócio
+python -m app.cli business init
+
+# Verifica credenciais, tokens e riscos antes do teste
+python -m app.cli business doctor
 ```
+
+## Teste prático sem WhatsApp
+
+O simulador chama o agente direto e imprime a resposta, sem enviar pela Meta:
+
+```bash
+python -m app.cli business simulate \
+  --business barbearia-do-joao \
+  --wa-id 5511888888888 \
+  --message "Oi, quais serviços vocês têm?"
+```
+
+Para simular o dono:
+
+```bash
+python -m app.cli business simulate \
+  --business barbearia-do-joao \
+  --wa-id 5511999999999 \
+  --as owner \
+  --message "Qual a agenda de hoje?"
+```
+
+O teste real pelo WhatsApp exige túnel HTTPS, webhook configurado na Meta e o worker
+rodando. O manual visual em [`docs/manual/index.html`](docs/manual/index.html) tem o
+passo a passo completo.
 
 Os arquivos instalados ficam em `BUSINESS_CONFIG_DIR` (padrão `./config/businesses`) e
 não são versionados, porque contêm identificadores do negócio. O YAML define:
@@ -418,6 +450,7 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Lembretes de 24h/30min, confirmação de presença, atraso e alertas ao dono
 - [x] Modo dono no mesmo número e ferramentas operacionais
 - [x] Pagamento configurável e confirmação pelo dono
+- [x] Simulador local, `business init` e `business doctor`
 - [ ] Credenciais e onboarding multiempresa
 - [ ] Simulador, deploy e documentação final
 - [ ] Dashboard web responsivo para o dono

@@ -458,6 +458,8 @@ continuar em FastAPI.
   dono com preferências e log de envio.
 - Etapa 9: modo dono no mesmo número, ferramentas operacionais, pagamento configurável
   (Pix/link ou no local) e confirmação pelo dono.
+- Etapa 10: simulador local (`business simulate`), criação de negócio (`business init`),
+  diagnóstico (`business doctor`) e manual animado em HTML/CSS.
 - **127 testes**, `ruff` e `mypy` verdes.
 - Migrações `0001` a `0007` aplicadas.
 - Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
