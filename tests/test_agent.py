@@ -11,7 +11,7 @@ from app.agent.agent import Agent
 from app.agent.llm import LLMResponse, ToolCall
 from app.agent.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
 from app.core.config import Settings
-from app.db.models import Appointment, Conversation
+from app.db.models import Appointment, Conversation, Job
 from app.domain.business import BusinessConfig
 from app.services.conversations import touch_inbound
 
@@ -217,3 +217,58 @@ async def test_cancel_tool_rejects_another_customers_appointment(
         )
 
     assert result == {"error": "appointment_not_found", "message": "agendamento não encontrado"}
+
+
+async def test_confirm_and_notify_late_tools(
+    session_factory: async_sessionmaker[AsyncSession],
+    business: BusinessConfig,
+) -> None:
+    conversation = await _conversation(session_factory, business)
+    start = NOW + timedelta(hours=1)
+    async with session_factory() as session:
+        await touch_inbound(
+            session,
+            business_slug=business.slug,
+            wa_id=business.owner_wa_id,
+            occurred_at=datetime.now(UTC),
+        )
+        session.add(
+            Appointment(
+                id="appt-tools",
+                business_slug=business.slug,
+                professional_id="joao",
+                service_id="corte-masculino",
+                customer_wa_id=WA_ID,
+                customer_name="Ana",
+                starts_at=start.astimezone(UTC),
+                ends_at=(start + timedelta(minutes=30)).astimezone(UTC),
+                status="confirmed",
+                calendar_sync_status="not_configured",
+            )
+        )
+        await session.commit()
+
+    async with session_factory() as session:
+        context = ToolContext(
+            session=session,
+            calendar=FakeCalendar(),
+            business=business,
+            conversation=conversation,
+            wa_id=WA_ID,
+            now=NOW,
+        )
+        confirmed = await execute_tool("confirm_appointment", {}, context)
+        late = await execute_tool("notify_late", {"minutes": 10}, context)
+        await session.commit()
+
+    assert confirmed["status"] == "confirmed"
+    assert late["status"] == "late_notified"
+    assert late["minutes"] == 10
+
+    async with session_factory() as session:
+        appointment = await session.get(Appointment, "appt-tools")
+        jobs = list(await session.scalars(select(Job)))
+    assert appointment is not None
+    assert appointment.attendance_confirmed_at is not None
+    assert appointment.late_minutes == 10
+    assert any(job.kind == "outbound_message" for job in jobs)

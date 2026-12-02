@@ -8,6 +8,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.formatting import format_price
@@ -29,6 +30,7 @@ from app.services.appointments import (
 )
 from app.services.availability import AvailabilityError
 from app.services.conversations import as_utc
+from app.services.owner_alerts import notify_owner
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -139,6 +141,48 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
+            "name": "confirm_appointment",
+            "description": (
+                "Confirma a presença do cliente no próximo agendamento confirmado dele. "
+                "Use quando o cliente responder CONFIRMO ou disser que vai comparecer."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "notify_late",
+            "description": (
+                "Registra que o cliente vai se atrasar e avisa o dono. "
+                "Use quando o cliente disser que está atrasado ou vai chegar mais tarde."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "minutes": {
+                        "type": "integer",
+                        "description": "minutos de atraso estimados",
+                        "minimum": 1,
+                        "maximum": 240,
+                    },
+                    "reason": {
+                        "type": "string",
+                        "description": "motivo curto, se o cliente informou",
+                    },
+                },
+                "required": ["minutes"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "transfer_to_human",
             "description": (
                 "Transfere a conversa para uma pessoa. Use em reclamação, desconto, "
@@ -203,6 +247,13 @@ class TransferArgs(BaseModel):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class NotifyLateArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    minutes: int = Field(ge=1, le=240)
+    reason: str | None = Field(default=None, max_length=300)
+
+
 async def execute_tool(
     name: str,
     arguments: dict[str, Any],
@@ -221,6 +272,10 @@ async def execute_tool(
             return await _reschedule(RescheduleArgs.model_validate(arguments), context)
         if name == "cancel_appointment":
             return await _cancel(CancelArgs.model_validate(arguments), context)
+        if name == "confirm_appointment":
+            return await _confirm(context)
+        if name == "notify_late":
+            return await _notify_late(NotifyLateArgs.model_validate(arguments), context)
         if name == "transfer_to_human":
             args = TransferArgs.model_validate(arguments)
             return {"status": "handoff_requested", "reason": args.reason}
@@ -335,9 +390,22 @@ async def _book(args: BookArgs, context: ToolContext) -> dict[str, Any]:
         customer_name=args.customer_name,
         now=context.now,
     )
+    summary = _appointment_summary(context.business, appointment)
+    await notify_owner(
+        context.session,
+        context.business,
+        context.conversation,
+        event_type="new_booking",
+        dedupe_key=f"booking:{appointment.id}",
+        text=(
+            f"Novo agendamento: {appointment.customer_name}, {summary['service_name']}, "
+            f"{summary['start']}."
+        ),
+        appointment_id=appointment.id,
+    )
     return {
         "status": "booked",
-        "appointment": _appointment_summary(context.business, appointment),
+        "appointment": summary,
     }
 
 
@@ -358,9 +426,22 @@ async def _reschedule(args: RescheduleArgs, context: ToolContext) -> dict[str, A
         new_start=datetime.fromisoformat(args.new_start),
         now=context.now,
     )
+    summary = _appointment_summary(context.business, appointment)
+    await notify_owner(
+        context.session,
+        context.business,
+        context.conversation,
+        event_type="reschedule",
+        dedupe_key=f"reschedule:{appointment.id}:{appointment.starts_at.isoformat()}",
+        text=(
+            f"Agendamento remarcado: {appointment.customer_name}, "
+            f"{summary['service_name']}, novo horário {summary['start']}."
+        ),
+        appointment_id=appointment.id,
+    )
     return {
         "status": "rescheduled",
-        "appointment": _appointment_summary(context.business, appointment),
+        "appointment": summary,
     }
 
 
@@ -379,10 +460,85 @@ async def _cancel(args: CancelArgs, context: ToolContext) -> dict[str, Any]:
         context.business,
         appointment_id=args.appointment_id,
     )
+    summary = _appointment_summary(context.business, appointment)
+    await notify_owner(
+        context.session,
+        context.business,
+        context.conversation,
+        event_type="cancellation",
+        dedupe_key=f"cancellation:{appointment.id}",
+        text=(
+            f"Agendamento cancelado: {appointment.customer_name}, "
+            f"{summary['service_name']}, {summary['start']}."
+        ),
+        appointment_id=appointment.id,
+    )
     return {
         "status": "cancelled",
+        "appointment": summary,
+    }
+
+
+async def _confirm(context: ToolContext) -> dict[str, Any]:
+    appointment = await _next_appointment(context)
+    if appointment is None:
+        return {
+            "error": "appointment_not_found",
+            "message": "não encontrei um agendamento futuro para confirmar",
+        }
+    appointment.attendance_confirmed_at = context.now
+    await context.session.flush()
+    return {
+        "status": "confirmed",
         "appointment": _appointment_summary(context.business, appointment),
     }
+
+
+async def _notify_late(args: NotifyLateArgs, context: ToolContext) -> dict[str, Any]:
+    appointment = await _next_appointment(context)
+    if appointment is None:
+        return {
+            "error": "appointment_not_found",
+            "message": "não encontrei um agendamento futuro para registrar o atraso",
+        }
+
+    appointment.late_notified_at = context.now
+    appointment.late_minutes = args.minutes
+    await context.session.flush()
+    summary = _appointment_summary(context.business, appointment)
+    reason = f" Motivo: {args.reason}." if args.reason else ""
+    await notify_owner(
+        context.session,
+        context.business,
+        context.conversation,
+        event_type="late",
+        dedupe_key=f"late:{appointment.id}:{context.now.date().isoformat()}",
+        text=(
+            f"Atenção: {appointment.customer_name} avisou que vai atrasar "
+            f"{args.minutes} min. Horário: {summary['start']}.{reason}"
+        ),
+        appointment_id=appointment.id,
+    )
+    return {
+        "status": "late_notified",
+        "minutes": args.minutes,
+        "appointment": summary,
+    }
+
+
+async def _next_appointment(context: ToolContext) -> Appointment | None:
+    now = context.now.astimezone(UTC)
+    return await context.session.scalar(
+        select(Appointment)
+        .where(
+            Appointment.business_slug == context.business.slug,
+            Appointment.customer_wa_id == context.wa_id,
+            Appointment.status == "confirmed",
+            Appointment.starts_at >= now - timedelta(hours=1),
+        )
+        .order_by(Appointment.starts_at)
+        .limit(1)
+    )
 
 
 def _appointment_summary(business: BusinessConfig, appointment: Appointment) -> dict[str, Any]:

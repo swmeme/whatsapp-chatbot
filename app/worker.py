@@ -53,6 +53,7 @@ from app.services.outbox import (
     build_graph_payload,
     enqueue_outbound,
 )
+from app.services.reminders import send_due_reminders
 from app.services.webhook_ingest import INBOUND_MESSAGE_JOB
 from app.services.whatsapp_client import WhatsAppClient, WhatsAppError
 
@@ -89,6 +90,7 @@ class Worker:
         self._calendar = calendar
         self._worker_id = worker_id
         self._last_purge: datetime | None = None
+        self._last_reminder_poll: datetime | None = None
 
     async def run_once(self) -> bool:
         """Process at most one job, prioritizing outbound replies."""
@@ -126,6 +128,7 @@ class Worker:
         logger.info("worker_started", worker_id=self._worker_id)
         while not stop.is_set():
             await self._maybe_purge()
+            await self._maybe_send_reminders()
             try:
                 processed = await self.run_once()
             except Exception:
@@ -561,6 +564,27 @@ class Worker:
             return
         self._last_purge = now
         logger.info("worker_retention", **result)
+
+    async def _maybe_send_reminders(self) -> None:
+        now = datetime.now(UTC)
+        if self._last_reminder_poll is not None and now - self._last_reminder_poll < timedelta(
+            seconds=self._settings.reminder_poll_interval_seconds
+        ):
+            return
+        try:
+            async with self._session_factory() as session:
+                result = await send_due_reminders(session, self._registry, now=now)
+                await session.commit()
+        except Exception:
+            logger.exception("worker_reminders_failed")
+            return
+        self._last_reminder_poll = now
+        logger.info(
+            "worker_reminders",
+            day_before=result.day_before,
+            thirty_minutes=result.thirty_minutes,
+            window_closed=result.window_closed,
+        )
 
     async def _lgpd_delete(
         self,

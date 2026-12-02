@@ -16,6 +16,12 @@ handoff_message: >-
   Vou chamar um atendente da Barbearia do João para continuar com você. Um momento,
   por favor.
 owner_alert_template: alerta_atendimento_humano
+reminder_day_before_template: ""
+reminder_30m_template: ""
+payment_mode: optional
+pay_now_discount_percent: 5
+pix_key: ""
+payment_link: ""
 business_hours:
   monday:
     - open: "09:00"

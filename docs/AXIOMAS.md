@@ -87,6 +87,10 @@ Não expandir de nicho antes de a fase 1 estar estável com clientes reais.
     Reativação só para quem já conversou com o negócio.
 17. **O alerta ao dono também é mensagem da empresa.** Fora da janela de 24h, usar
     template aprovado.
+17a. **Alertas ao dono são configuráveis pelo dono.** Ele escolhe quais eventos
+   operacionais deseja receber, como atraso, cancelamento, falha de pagamento, novo
+   agendamento ou pedido de atendimento humano. Alertas respeitam janela/templates,
+   deduplicação e registro de envio; não encaminham ao dono a resposta destinada ao cliente.
 
 ### Agenda e concorrência
 
@@ -182,6 +186,10 @@ Não expandir de nicho antes de a fase 1 estar estável com clientes reais.
 - informar serviços, preços, duração, endereço e horário;
 - consultar disponibilidade real;
 - agendar, remarcar e cancelar;
+- pagamento integral do serviço pelo cliente; no piloto, cobrança e confirmação podem ser
+  manuais/simplificadas;
+- assinatura paga do negócio; no piloto, cobrança pode ser manual/simplificada;
+- alertas operacionais selecionados pelo dono, incluindo aviso de atraso;
 - confirmar com resumo do agendamento;
 - transferir para humano e alertar o dono;
 - memória com janela e resumo;
@@ -193,7 +201,8 @@ Não expandir de nicho antes de a fase 1 estar estável com clientes reais.
 
 ### Fora da fase 1
 
-- pagamentos, sinal e checkout;
+- automação de checkout, recorrência SaaS, liquidação e conciliação; validar manualmente no
+  piloto antes de automatizar;
 - áudio/voz (Whisper/ElevenLabs);
 - lembretes automáticos e reativação;
 - relatório semanal ao dono;
@@ -411,7 +420,7 @@ Nada disso substitui advogado. O documento serve para o projeto chegar pronto à
 | PostgreSQL agora | SQLite WAL é suficiente para um worker e volume inicial; migração está preparada |
 | Redis agora | a fila no SQLite já resolve; Redis só com necessidade comprovada |
 | LangChain/LangGraph por padrão | tool calling direto é suficiente e mais controlável neste escopo |
-| Voz, pagamentos, RAG, Stripe na fase 1 | aumentam escopo e custo sem validar o núcleo |
+| Voz, pagamentos parciais, RAG na fase 1 | aumentam escopo e custo sem validar o núcleo |
 | DeepSeek oficial com dados reais | risco de tratamento de dados; preferir DeepInfra ou OpenAI |
 | OpenCode Go como backend | é ferramenta de código, não API de produção |
 | Repositório público agora | propriedade intelectual e LGPD; manter privado até a fase 1 fechar |
@@ -445,13 +454,16 @@ continuar em FastAPI.
 - Etapa 6: resumo de conversa, orçamento de LLM com alertas, antispam e LGPD.
 - Etapa 7 (hardening): token de WhatsApp por empresa via `whatsapp_token_env`, opt-out,
   retenção automática, backup, exportação completa e limpeza de evento Google.
-- **114 testes**, `ruff` e `mypy` verdes.
-- Migrações `0001` a `0006` aplicadas.
+- Etapa 8: lembretes de 24h/30min, confirmação de presença, aviso de atraso e alertas ao
+  dono com preferências e log de envio.
+- **122 testes**, `ruff` e `mypy` verdes.
+- Migrações `0001` a `0007` aplicadas.
 - Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
 
 ### Em andamento
 
-- Nenhuma etapa em andamento. A próxima é o **modo dono no mesmo número**.
+- Nenhuma etapa em andamento. A próxima é o **modo dono no mesmo número + pagamento
+  configurável**.
 
 ### Pendências externas
 
@@ -465,11 +477,12 @@ continuar em FastAPI.
 ### Próximas etapas
 
 1. modo dono no mesmo número, com ferramentas operacionais;
-2. credenciais e onboarding multiempresa;
-3. piloto assistido com um negócio;
-4. dashboard/inbox do dono;
-5. contratos, aviso de privacidade e DPA;
-6. SaaS self-service quando validado comercialmente.
+2. pagamento configurável e confirmação pelo dono;
+3. credenciais e onboarding multiempresa;
+4. piloto assistido com um negócio;
+5. dashboard/inbox do dono;
+6. contratos, aviso de privacidade e DPA;
+7. SaaS self-service quando validado comercialmente.
 
 ---
 

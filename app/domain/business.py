@@ -5,7 +5,7 @@ import re
 from datetime import time
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -123,6 +123,12 @@ class BusinessConfig(BaseModel):
     welcome_message: str = Field(min_length=1, max_length=1000)
     handoff_message: str = Field(min_length=1, max_length=1000)
     owner_alert_template: str | None = Field(default=None, max_length=120)
+    reminder_day_before_template: str | None = Field(default=None, max_length=120)
+    reminder_30m_template: str | None = Field(default=None, max_length=120)
+    payment_mode: Literal["none", "optional", "required"] = "none"
+    pay_now_discount_percent: int = Field(default=0, ge=0, le=50)
+    pix_key: str | None = Field(default=None, max_length=200)
+    payment_link: str | None = Field(default=None, max_length=500)
     business_hours: dict[Weekday, list[TimeRange]] = Field(default_factory=dict)
     slot_interval_minutes: int = Field(default=15, ge=5, le=60)
     buffer_minutes: int = Field(default=0, ge=0, le=60)
@@ -176,7 +182,14 @@ class BusinessConfig(BaseModel):
             raise ValueError("must be an international WhatsApp number with only digits")
         return value
 
-    @field_validator("google_calendar_id", "owner_alert_template")
+    @field_validator(
+        "google_calendar_id",
+        "owner_alert_template",
+        "reminder_day_before_template",
+        "reminder_30m_template",
+        "pix_key",
+        "payment_link",
+    )
     @classmethod
     def empty_string_to_none(cls, value: str | None) -> str | None:
         if value is None:

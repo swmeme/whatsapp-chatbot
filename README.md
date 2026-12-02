@@ -198,6 +198,8 @@ Ferramentas disponíveis:
 - `book_appointment`;
 - `reschedule_appointment`;
 - `cancel_appointment`;
+- `confirm_appointment`;
+- `notify_late`;
 - `transfer_to_human`.
 
 Garantias:
@@ -224,6 +226,59 @@ Se `owner_alert_template` estiver configurado, o alerta usa esse template com **
 parâmetros de corpo**, nesta ordem: nome do negócio, nome do cliente, motivo e WhatsApp do
 cliente. O template precisa estar aprovado na Meta. Sem template, o worker tenta enviar
 texto livre ao dono, o que só funciona se a janela de 24h do dono estiver aberta.
+
+## Lembretes, atrasos e alertas
+
+**Lembretes automáticos**
+
+- ao meio-dia do dia anterior, para agendamentos do dia seguinte;
+- 30 minutos antes do horário.
+
+O worker verifica a agenda periodicamente (`REMINDER_POLL_INTERVAL_SECONDS`, padrão 60s).
+Cada lembrete é enfileirado uma única vez por agendamento.
+
+Se `reminder_day_before_template` ou `reminder_30m_template` estiverem configurados, o
+envio usa template aprovado com **três parâmetros de corpo**:
+
+1. nome do cliente;
+2. nome do serviço;
+3. data/hora amigável.
+
+Sem template, o worker tenta texto livre. Fora da janela de 24h, o texto não é permitido;
+o lembrete fica registrado como `window_closed`. Para produção, configure os templates.
+
+**Respostas do cliente**
+
+O prompt orienta o cliente a responder `CONFIRMO` ou avisar atraso. O agente então usa:
+
+- `confirm_appointment`: registra a confirmação de presença;
+- `notify_late`: registra minutos de atraso e alerta o dono.
+
+O atraso não cancela o horário automaticamente; o dono decide o manejo.
+
+**Alertas ao dono**
+
+Os eventos padrão são:
+
+| Evento | Padrão |
+|---|---|
+| novo agendamento | ligado |
+| remarcação | ligado |
+| cancelamento | ligado |
+| atraso | ligado |
+| pedido de humano | ligado |
+| pagamento confirmado | desligado |
+| falha de pagamento | desligado (só na automação) |
+
+As preferências ficam em `owner_alert_preferences` e cada envio é registrado em
+`owner_alert_logs`, com deduplicação. Alertas fora da janela de 24h exigem template
+aprovado; sem template, ficam com status `window_closed`.
+
+**Pagamentos**
+
+O schema e o YAML já aceitam `payment_mode`, `pay_now_discount_percent`, `pix_key` e
+`payment_link`. O fluxo de escolha e confirmação de pagamento pelo dono entra na próxima
+etapa, junto com o modo dono. Nenhum dado de cartão passa pelo bot.
 
 ## Limites, antispam e LGPD
 
@@ -321,7 +376,9 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Memória por janela, transferência humana e alerta ao dono
 - [x] Resumo de conversa, limites de custo, antispam e LGPD
 - [x] Hardening: opt-out, retenção automática, backup, exportação completa e limpeza Google
+- [x] Lembretes de 24h/30min, confirmação de presença, atraso e alertas ao dono
 - [ ] Modo dono no mesmo número (ver `docs/PLANO_SAAS.md`)
+- [ ] Pagamento configurável e confirmação pelo dono
 - [ ] Credenciais e onboarding multiempresa
 - [ ] Simulador, deploy e documentação final
 - [ ] Dashboard web responsivo para o dono

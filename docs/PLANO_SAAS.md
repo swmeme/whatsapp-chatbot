@@ -20,8 +20,10 @@ remetente:
 - qualquer outro `wa_id` → bot de atendimento ao cliente;
 - futuramente, números de funcionários → permissões específicas.
 
-O LLM é **global, do operador**. Cada negócio não precisa de assinatura própria; o custo é
-medido e limitado por `business_slug`. O que cada negócio precisa é de WhatsApp e agenda.
+O LLM é **global, do operador**. Cada negócio tem uma assinatura paga com o operador,
+com plano e limites que cubram IA, WhatsApp, hospedagem, suporte e margem. O uso e os
+custos são medidos por `business_slug`. O pagamento do plano pelo negócio é separado do
+pagamento integral do serviço pelo cliente final.
 
 Referência de produto: Prit (agenda, lembretes, cobrança, app). Não copiar código; usar
 como benchmark de experiência e operação.
@@ -50,6 +52,13 @@ FastAPI ──► banco/fila ──► worker
 - **Fila:** tabela `jobs`; futuramente `FOR UPDATE SKIP LOCKED` no Postgres.
 - **Configuração:** YAML + CLI no piloto; banco + painel no SaaS.
 - **Credenciais:** variável de ambiente por negócio agora; cofre cifrado depois.
+- **Pagamentos:** no piloto econômico, cobrança manual/simplificada da assinatura e do
+  serviço, com registro do estado de pagamento. Depois de validar a operação, integrar
+  provedores separados para assinatura do negócio e checkout do cliente. Os valores de
+  serviços pertencem ao negócio; a assinatura SaaS pertence ao operador. Não guardar
+  dados de cartão.
+- **Identidade do tenant:** `business_slug` é a chave interna estável do negócio, presente
+  em dados e jobs para manter isolamento e calcular uso/custos.
 
 ## 3. Agentes e responsabilidades
 
@@ -76,13 +85,19 @@ Não é necessário um LLM separado para cada função. O importante é separar
 - `pause_bot` / `resume_bot`
 - `get_usage` (tokens/custo do dia)
 - `get_daily_summary`
+- alertas operacionais configuráveis pelo dono (por exemplo: cliente vai atrasar,
+  cancelamento, novo agendamento ou pedido de atendimento humano; falha de pagamento só
+  entra quando a automação de pagamentos existir).
 
 Regras:
 
 - ferramentas do dono só existem para `owner_wa_id`;
 - ferramentas do cliente nunca aceitam agendamento de outro cliente;
 - toda ação do dono é auditável;
-- o dono não recebe resposta de “cliente”; ele recebe resposta operacional.
+- o dono não recebe resposta de atendimento destinada ao cliente;
+- o dono define quais eventos geram alertas, canal e preferências disponíveis;
+- alertas seguem janela de 24h ou template aprovado, têm deduplicação e registro de envio;
+- alertas não fazem o bot enviar ao dono a resposta de atendimento destinada ao cliente.
 
 ## 4. Credenciais e onboarding
 
@@ -92,6 +107,8 @@ Regras:
 - Service account Google global, com a agenda de cada negócio compartilhada.
 - Uma chave LLM global.
 - Configuração por YAML/CLI feita pelo operador.
+- Cobrança da assinatura do negócio pode ser manual no piloto; o cliente paga o valor
+  integral do serviço, com confirmação/registro manual ou fluxo simplificado.
 
 ### Próxima fase (multiempresa assistido)
 
@@ -129,6 +146,9 @@ Regras:
 - VPS pequena no piloto.
 - Métrica central: **custo de IA por agendamento** e **custo por negócio ativo**.
 - Preço precisa cobrir LLM + Meta + hospedagem + suporte + margem.
+- A assinatura do negócio financia o SaaS; no piloto, pode ser cobrada manualmente. O
+  pagamento integral do cliente é destinado ao negócio; a liquidação automatizada e as
+  taxas do provedor serão definidas na etapa de escala.
 
 ## 7. Fases
 
@@ -143,12 +163,18 @@ Regras:
 
 **Critério de aceite:** testes verdes, migração aplicada, documentação atualizada.
 
-### Fase 1 — Modo dono no mesmo número
+### Fase 1 — Modo dono e alertas configuráveis
 
 - rotear por `owner_wa_id`;
 - prompt e ferramentas do dono;
 - agenda do dia, remarcar/cancelar em nome do cliente, bloquear horário, resumo e consumo;
+- deixar o dono definir quais alertas operacionais quer receber, começando por avisos de
+  atraso, cancelamentos e pedidos de atendimento humano;
 - testes de permissão: cliente não acessa ferramenta de dono; dono não vaza outro negócio.
+
+**Implementado parcialmente:** lembretes de 24h/30min, confirmação de presença, aviso de
+atraso e preferências/log de alertas. Faltam o roteamento do dono, as ferramentas
+operacionais e a confirmação de pagamento.
 
 **Critério de aceite:** dono conversa com o chip do negócio e executa as operações sem
 usar YAML/banco.
@@ -164,16 +190,32 @@ usar YAML/banco.
 **Critério de aceite:** segundo negócio configurado sem alterar código e sem misturar
 dados.
 
-### Fase 3 — Piloto assistido
+### Fase 3 — Piloto econômico e validação comercial
 
-- 1 a 3 negócios reais;
+- piloto com até 3 negócios, onboarding manual e infraestrutura enxuta;
+- cobrar a assinatura do negócio manualmente/simplificadamente;
+- cobrar o valor integral do serviço do cliente por um fluxo simples acordado com o
+  negócio; registrar pagamento e só confirmar após validação do dono/operador;
 - dados autorizados e contratos mínimos;
-- medir respostas, agendamentos, handoffs, falhas e custo;
+- medir respostas, agendamentos pagos, handoffs, falhas, custos, margem e disposição a
+  pagar;
 - ajustar prompt, horários e políticas.
 
-**Critério de aceite:** pelo menos um negócio usando por 30 dias com métricas claras.
+**Critério para avançar:** pelo menos um negócio usando por 30 dias, fluxo confiável,
+custos e margem conhecidos e sinais de que negócios pagariam para continuar.
 
-### Fase 4 — Controle para o dono
+### Fase 4 — Automação de pagamentos para escalar
+
+- integrar cobrança recorrente da assinatura SaaS e checkout integral do cliente;
+- definir provedor, liquidação, taxas, reembolsos, expiração de reserva e conciliação;
+- confirmar agendamento apenas após confirmação de pagamento;
+- webhooks idempotentes e estados pendente, recusado, expirado, estornado e reembolsado;
+- alertas de falha de pagamento passam a existir nesta fase.
+
+**Critério de aceite:** pagamentos reconciliados de ponta a ponta sem confirmação duplicada
+ou reserva confirmada sem pagamento.
+
+### Fase 5 — Controle para o dono
 
 - painel/inbox responsivo (PWA) ou app;
 - assumir conversa, pausar bot, editar serviços/horários;
@@ -182,27 +224,27 @@ dados.
 
 **Critério de aceite:** dono resolve o dia a dia sem pedir suporte para tarefas comuns.
 
-### Fase 5 — Crescimento
+### Fase 6 — Crescimento
 
 - lembretes 24h/algumas horas antes;
 - reativação com opt-in e intervalos por serviço;
 - templates aprovados;
 - relatório semanal;
-- cobrança/sinal.
+- pagamentos completos adicionais e políticas comerciais, se necessários.
 
 **Critério de aceite:** lembretes e reativação reduzem faltas sem aumentar reclamações ou
 bloqueios.
 
-### Fase 6 — SaaS
+### Fase 7 — SaaS
 
-- autenticação, planos, cobrança, trial;
+- autenticação, autosserviço e gestão de planos/cobrança recorrente já validados no piloto;
 - self-service;
 - PostgreSQL, RLS, múltiplos workers;
 - observabilidade, suporte e status.
 
 **Critério de aceite:** cliente entra, configura e paga sem intervenção manual.
 
-### Fase 7 — Escala
+### Fase 8 — Escala
 
 - exclusão de intervalo no PostgreSQL (`tstzrange` + `btree_gist`);
 - locks de banco;
@@ -232,12 +274,20 @@ bloqueios.
 - Quando o dashboard entra.
 - Quem faz o suporte ao dono no piloto.
 
-## 10. Não objetivos agora
+## 10. Próximos objetivos de estruturação
 
-- app nativo Android/iOS;
-- pagamentos completos;
-- RAG;
-- voz;
-- marketplace;
-- cobrança automática;
-- painel sofisticado antes do piloto.
+- Definir planos, limites, preço, eventual período de teste, inadimplência e cancelamento
+  da assinatura do negócio.
+- No piloto, operacionalizar cobrança manual/simplificada da assinatura e pagamento
+  integral do serviço, com registro e confirmação pelo dono/operador.
+- Após validar o piloto, escolher e integrar provedores para assinatura SaaS e checkout,
+  incluindo estados, expiração, cancelamento, reembolso e conciliação.
+- Definir critérios objetivos para escalar: retenção dos negócios, margem, conversão,
+  confiabilidade operacional e carga de suporte.
+- Implementar alertas configuráveis pelo dono: catálogo de eventos, preferências, canal,
+  deduplicação, janela/template e trilha de envio. Incluir aviso de atraso como primeiro
+  evento, sem limitar a lista a ele.
+- Garantir isolamento de negócio e papéis antes de disponibilizar painel multiempresa.
+- Fechar onboarding, credenciais e suporte para o piloto.
+- Depois de validar o fluxo principal, priorizar painel/inbox, lembretes, voz, RAG,
+  marketplace e aplicativo nativo conforme demanda real.

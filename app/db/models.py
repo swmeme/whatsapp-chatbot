@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     Float,
     ForeignKey,
@@ -213,10 +214,67 @@ class Appointment(Base):
     status: Mapped[str] = mapped_column(String(20), default="confirmed", nullable=False)
     calendar_event_id: Mapped[str | None] = mapped_column(String(200), nullable=True)
     calendar_sync_status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    attendance_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    late_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    late_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reminder_day_before_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    reminder_30m_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    payment_status: Mapped[str] = mapped_column(String(20), default="not_required", nullable=False)
+    payment_amount_cents: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    payment_method: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    payment_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class OwnerAlertPreference(Base):
+    __tablename__ = "owner_alert_preferences"
+    __table_args__ = (
+        UniqueConstraint(
+            "business_slug",
+            "event_type",
+            name="uq_owner_alert_preferences_business_event",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+
+class OwnerAlertLog(Base):
+    __tablename__ = "owner_alert_logs"
+    __table_args__ = (
+        UniqueConstraint("dedupe_key", name="uq_owner_alert_logs_dedupe_key"),
+        Index("ix_owner_alert_logs_business_created", "business_slug", "created_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    business_slug: Mapped[str] = mapped_column(String(64), nullable=False)
+    conversation_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    appointment_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(40), nullable=False)
+    dedupe_key: Mapped[str] = mapped_column(String(200), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
     )
