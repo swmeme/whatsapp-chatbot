@@ -18,8 +18,8 @@ handoff_message: >-
 owner_alert_template: alerta_atendimento_humano
 reminder_day_before_template: ""
 reminder_30m_template: ""
-payment_mode: optional
-pay_now_discount_percent: 5
+payment_mode: none
+pay_now_discount_percent: 0
 pix_key: ""
 payment_link: ""
 business_hours:

@@ -276,9 +276,48 @@ aprovado; sem template, ficam com status `window_closed`.
 
 **Pagamentos**
 
-O schema e o YAML já aceitam `payment_mode`, `pay_now_discount_percent`, `pix_key` e
-`payment_link`. O fluxo de escolha e confirmação de pagamento pelo dono entra na próxima
-etapa, junto com o modo dono. Nenhum dado de cartão passa pelo bot.
+O YAML aceita:
+
+```yaml
+payment_mode: none        # none | optional | required
+pay_now_discount_percent: 10
+pix_key: "chave-pix-do-negocio"
+payment_link: ""
+```
+
+- `none`: agendamento sem pagamento antecipado;
+- `optional`: o cliente escolhe pagar agora com desconto ou no local;
+- `required`: o cliente precisa escolher uma das opções.
+
+No agendamento, o agente pergunta a escolha e envia `payment_choice` (`now` ou `local`).
+Com `now`, o valor recebe o desconto configurado e o agente devolve Pix ou link. O dono
+confirma o recebimento com a ferramenta `confirm_payment`. Nenhum cartão, CVV ou senha
+passa pelo bot.
+
+O exemplo `examples/barbearia.yaml` vem com `payment_mode: none`; ative quando o negócio
+tiver Pix/link definido.
+
+## Modo dono
+
+O mesmo número do bot atende clientes e dono. A diferença é o remetente:
+
+- `owner_wa_id` → assistente operacional do dono;
+- qualquer outro número → atendimento ao cliente.
+
+O dono conversa com o chip do negócio usando o **WhatsApp pessoal dele**. Ferramentas do
+dono:
+
+- `list_today_appointments`
+- `list_appointments`
+- `get_daily_summary`
+- `confirm_payment`
+- `set_alert_preference`
+- `list_alert_preferences`
+- `get_usage`
+- `cancel_appointment` / `reschedule_appointment` (qualquer agendamento do negócio)
+
+Ferramentas de dono são bloqueadas para clientes. O dono não recebe resposta destinada ao
+cliente; recebe resposta operacional.
 
 ## Limites, antispam e LGPD
 
@@ -377,8 +416,8 @@ autoridade local e o navegador pode exibir aviso de certificado.
 - [x] Resumo de conversa, limites de custo, antispam e LGPD
 - [x] Hardening: opt-out, retenção automática, backup, exportação completa e limpeza Google
 - [x] Lembretes de 24h/30min, confirmação de presença, atraso e alertas ao dono
-- [ ] Modo dono no mesmo número (ver `docs/PLANO_SAAS.md`)
-- [ ] Pagamento configurável e confirmação pelo dono
+- [x] Modo dono no mesmo número e ferramentas operacionais
+- [x] Pagamento configurável e confirmação pelo dono
 - [ ] Credenciais e onboarding multiempresa
 - [ ] Simulador, deploy e documentação final
 - [ ] Dashboard web responsivo para o dono

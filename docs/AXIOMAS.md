@@ -456,14 +456,16 @@ continuar em FastAPI.
   retenção automática, backup, exportação completa e limpeza de evento Google.
 - Etapa 8: lembretes de 24h/30min, confirmação de presença, aviso de atraso e alertas ao
   dono com preferências e log de envio.
-- **122 testes**, `ruff` e `mypy` verdes.
+- Etapa 9: modo dono no mesmo número, ferramentas operacionais, pagamento configurável
+  (Pix/link ou no local) e confirmação pelo dono.
+- **127 testes**, `ruff` e `mypy` verdes.
 - Migrações `0001` a `0007` aplicadas.
 - Repositório privado `swmeme/whatsapp-chatbot`, branch `main`.
 
 ### Em andamento
 
-- Nenhuma etapa em andamento. A próxima é o **modo dono no mesmo número + pagamento
-  configurável**.
+- Nenhuma etapa em andamento. A próxima é **credenciais e onboarding multiempresa**,
+  seguida do piloto assistido.
 
 ### Pendências externas
 
@@ -476,13 +478,12 @@ continuar em FastAPI.
 
 ### Próximas etapas
 
-1. modo dono no mesmo número, com ferramentas operacionais;
-2. pagamento configurável e confirmação pelo dono;
-3. credenciais e onboarding multiempresa;
-4. piloto assistido com um negócio;
-5. dashboard/inbox do dono;
-6. contratos, aviso de privacidade e DPA;
-7. SaaS self-service quando validado comercialmente.
+1. credenciais e onboarding multiempresa;
+2. piloto assistido com um negócio;
+3. dashboard/inbox do dono;
+4. contratos, aviso de privacidade e DPA;
+5. automação de pagamentos (links/API/conciliação);
+6. SaaS self-service quando validado comercialmente.
 
 ---
 

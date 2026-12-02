@@ -11,8 +11,13 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent.llm import LLMClient, LLMResponse, TokenUsage
-from app.agent.prompt import build_system_prompt
-from app.agent.tools import TOOL_DEFINITIONS, ToolContext, execute_tool
+from app.agent.prompt import build_owner_system_prompt, build_system_prompt
+from app.agent.tools import (
+    OWNER_TOOL_DEFINITIONS,
+    TOOL_DEFINITIONS,
+    ToolContext,
+    execute_tool,
+)
 from app.core.config import Settings
 from app.db.models import Conversation
 from app.domain.business import BusinessConfig
@@ -45,26 +50,34 @@ class Agent:
         wa_id: str,
         user_text: str,
         now: datetime | None = None,
+        role: str = "customer",
     ) -> AgentResult:
         current_time = now or datetime.now(UTC)
-        await maybe_update_summary(
-            session,
-            self._llm,
-            self._settings,
-            business,
-            conversation,
-            current_time,
-        )
+        is_owner = role == "owner"
+        if not is_owner:
+            await maybe_update_summary(
+                session,
+                self._llm,
+                self._settings,
+                business,
+                conversation,
+                current_time,
+            )
         history = await load_history(
             session,
             business_slug=business.slug,
             conversation_id=conversation.id,
             limit=self._settings.llm_history_messages,
         )
+        system_prompt = (
+            build_owner_system_prompt(business, current_time)
+            if is_owner
+            else build_system_prompt(business, conversation, current_time)
+        )
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": build_system_prompt(business, conversation, current_time),
+                "content": system_prompt,
             }
         ]
         for item in history:
@@ -79,7 +92,9 @@ class Agent:
             conversation=conversation,
             wa_id=wa_id,
             now=current_time,
+            role=role,
         )
+        tools = OWNER_TOOL_DEFINITIONS if is_owner else TOOL_DEFINITIONS
         usage = TokenUsage()
 
         for _ in range(self._settings.llm_max_tool_rounds):
@@ -91,7 +106,7 @@ class Agent:
             )
             response = await self._llm.complete(
                 messages=messages,
-                tools=TOOL_DEFINITIONS,
+                tools=tools,
             )
             usage = _add_usage(usage, response.usage)
             await record_usage(

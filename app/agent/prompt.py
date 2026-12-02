@@ -73,6 +73,24 @@ def build_system_prompt(
     if conversation.summary:
         lines.extend(["", f"Resumo da conversa anterior: {conversation.summary}"])
 
+    if business.payment_mode != "none":
+        discount = business.pay_now_discount_percent
+        options = ["pagar no local"]
+        if discount > 0:
+            options.insert(0, f"pagar agora com {discount}% de desconto")
+        else:
+            options.insert(0, "pagar agora")
+        lines.extend(
+            [
+                "",
+                "Pagamento:",
+                f"- Opções: {' ou '.join(options)}.",
+                "- Nunca peça cartão, CVV, senha ou dados bancários.",
+                "- Use o resultado da ferramenta de agendamento para informar valor, Pix/link "
+                "ou pagamento no local. Não invente chave ou link.",
+            ]
+        )
+
     lines.extend(
         [
             "",
@@ -100,6 +118,9 @@ def build_system_prompt(
             "13. Se o cliente confirmar presença, use confirm_appointment.",
             "14. Se o cliente avisar que vai se atrasar, use notify_late com os minutos; não "
             "cancele o horário por causa do atraso.",
+            "15. Se houver pagamento configurado, pergunte se o cliente quer pagar agora ou "
+            "no local e envie a escolha em book_appointment.payment_choice. Nunca peça "
+            "cartão, CVV ou senha.",
             "",
             "Ferramentas disponíveis: list_services, list_availability, "
             "list_my_appointments, book_appointment, reschedule_appointment, "
@@ -111,6 +132,44 @@ def build_system_prompt(
 
 def _weekday(value: datetime) -> Weekday:
     return WEEKDAY_ORDER[value.weekday()]
+
+
+def build_owner_system_prompt(business: BusinessConfig, now: datetime) -> str:
+    timezone = ZoneInfo(business.timezone)
+    local_now = now.astimezone(timezone)
+    payment = (
+        "sem pagamento antecipado"
+        if business.payment_mode == "none"
+        else f"pagamento {business.payment_mode}"
+    )
+    return "\n".join(
+        [
+            f"Você é o assistente operacional do dono da {business.display_name}.",
+            "Quem fala com você é o dono, não o cliente final. Responda como assistente do dono.",
+            f"Data e hora atuais ({business.timezone}): {local_now:%d/%m/%Y %H:%M}.",
+            f"Pagamento configurado: {payment}.",
+            "",
+            "Você pode:",
+            "- listar a agenda de hoje e de um período;",
+            "- remarcar ou cancelar qualquer agendamento do negócio;",
+            "- confirmar pagamento de um agendamento;",
+            "- ligar/desligar alertas operacionais;",
+            "- mostrar resumo do dia e consumo de LLM.",
+            "",
+            "Regras:",
+            "1. Use somente ferramentas e dados reais; nunca invente horário, cliente ou valor.",
+            "2. Ações que alteram agenda ou pagamento só podem ser confirmadas após a ferramenta "
+            "retornar sucesso.",
+            "3. Você não atende clientes finais nesta conversa.",
+            "4. Não exponha dados de outro negócio.",
+            "5. Seja curto e operacional.",
+            "6. Nunca peça cartão, CVV, senha ou dados bancários.",
+            "",
+            "Ferramentas: list_today_appointments, list_appointments, get_daily_summary, "
+            "confirm_payment, set_alert_preference, list_alert_preferences, get_usage, "
+            "cancel_appointment, reschedule_appointment.",
+        ]
+    )
 
 
 def _format_ranges(ranges: list[TimeRange]) -> str:

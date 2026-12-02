@@ -163,18 +163,20 @@ Regras:
 
 **Critério de aceite:** testes verdes, migração aplicada, documentação atualizada.
 
-### Fase 1 — Modo dono e alertas configuráveis
+### Fase 1 — Modo dono, alertas e pagamento manual
 
 - rotear por `owner_wa_id`;
 - prompt e ferramentas do dono;
 - agenda do dia, remarcar/cancelar em nome do cliente, bloquear horário, resumo e consumo;
 - deixar o dono definir quais alertas operacionais quer receber, começando por avisos de
   atraso, cancelamentos e pedidos de atendimento humano;
+- pagamento configurável (`none`, `optional`, `required`), com Pix/link ou no local e
+  confirmação manual pelo dono;
 - testes de permissão: cliente não acessa ferramenta de dono; dono não vaza outro negócio.
 
-**Implementado parcialmente:** lembretes de 24h/30min, confirmação de presença, aviso de
-atraso e preferências/log de alertas. Faltam o roteamento do dono, as ferramentas
-operacionais e a confirmação de pagamento.
+**Implementado:** lembretes de 24h/30min, confirmação de presença, aviso de atraso,
+preferências/log de alertas, roteamento do dono, ferramentas operacionais e confirmação
+manual de pagamento.
 
 **Critério de aceite:** dono conversa com o chip do negócio e executa as operações sem
 usar YAML/banco.

@@ -216,6 +216,9 @@ async def book_appointment(
     customer_wa_id: str,
     customer_name: str,
     notes: str | None = None,
+    payment_status: str = "not_required",
+    payment_amount_cents: int | None = None,
+    payment_method: str | None = None,
     now: datetime | None = None,
 ) -> Appointment:
     service = get_service(business, service_id)
@@ -245,6 +248,9 @@ async def book_appointment(
             customer_name=clean_name,
             notes=notes,
             now=now or datetime.now(UTC),
+            payment_status=payment_status,
+            payment_amount_cents=payment_amount_cents,
+            payment_method=payment_method,
         )
 
 
@@ -260,6 +266,9 @@ async def _book_locked(
     customer_name: str,
     notes: str | None,
     now: datetime,
+    payment_status: str,
+    payment_amount_cents: int | None,
+    payment_method: str | None,
 ) -> Appointment:
     day = start_local.date()
     busy = await collect_busy(
@@ -295,6 +304,9 @@ async def _book_locked(
         status=CONFIRMED,
         calendar_sync_status=PENDING_SYNC,
         notes=notes,
+        payment_status=payment_status,
+        payment_amount_cents=payment_amount_cents,
+        payment_method=payment_method,
     )
     session.add(appointment)
     try:

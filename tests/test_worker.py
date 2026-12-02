@@ -25,7 +25,8 @@ from app.worker import Worker
 
 EXAMPLE_PATH = Path(__file__).parents[1] / "examples" / "barbearia.yaml"
 BUSINESS = "barbearia-do-joao"
-WA_ID = "5511999999999"
+WA_ID = "5511888888888"
+OWNER_WA_ID = "5511999999999"
 
 
 class FakeSender:
@@ -89,12 +90,13 @@ async def _add_conversation(
     *,
     state: str = "bot",
     customer_name: str | None = None,
+    wa_id: str = WA_ID,
 ) -> None:
     async with factory() as session:
         session.add(
             Conversation(
                 business_slug=BUSINESS,
-                wa_id=WA_ID,
+                wa_id=wa_id,
                 state=state,
                 customer_name=customer_name,
                 last_inbound_at=last_inbound_at,
@@ -109,9 +111,10 @@ async def _enqueue_inbound(
     message_id: str = "wamid.in.1",
     message_type: str = "text",
     body: str = "Olá!",
+    wa_id: str = WA_ID,
 ) -> None:
     message: dict[str, Any] = {
-        "from": WA_ID,
+        "from": wa_id,
         "id": message_id,
         "timestamp": str(int(datetime.now(UTC).timestamp())),
         "type": message_type,
@@ -613,3 +616,40 @@ async def test_calendar_cleanup_job_deletes_event(
     assert "evt-1" in calendar.deleted
     job = await _get_job(session_factory)
     assert job.status == "done"
+
+
+async def test_owner_message_routes_to_owner_agent(
+    session_factory: async_sessionmaker[AsyncSession],
+    tmp_path: Path,
+) -> None:
+    await _add_conversation(
+        session_factory,
+        datetime.now(UTC),
+        wa_id=OWNER_WA_ID,
+        customer_name="Dono",
+    )
+    await _enqueue_inbound(
+        session_factory,
+        message_id="wamid.owner.1",
+        body="Qual a agenda de hoje?",
+        wa_id=OWNER_WA_ID,
+    )
+    llm = FakeLLM(
+        [
+            LLMResponse(
+                content=None,
+                tool_calls=(ToolCall(id="call-1", name="list_today_appointments", arguments={}),),
+            ),
+            LLMResponse(content="Hoje não há agendamentos.", tool_calls=()),
+        ]
+    )
+    sender = FakeSender()
+
+    worker = _worker(_settings(tmp_path), session_factory, sender, llm=llm)
+    await worker.run_once()
+    await worker.run_once()
+
+    assert "operacional" in llm.calls[0]["messages"][0]["content"]
+    assert sender.calls
+    assert sender.calls[0]["payload"]["to"] == OWNER_WA_ID
+    assert sender.calls[0]["payload"]["text"]["body"] == "Hoje não há agendamentos."

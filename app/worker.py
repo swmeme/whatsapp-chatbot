@@ -309,6 +309,17 @@ class Worker:
             )
 
         text = _message_text(message)
+        if message.from_ == business.owner_wa_id:
+            await self._handle_owner_inbound(
+                session,
+                business,
+                conversation,
+                job,
+                message,
+                text,
+            )
+            return
+
         if text is not None:
             command = lgpd_command(text)
             if command == "delete":
@@ -439,6 +450,90 @@ class Worker:
             job_id=job.id,
             business_slug=job.business_slug,
             handoff=False,
+        )
+
+    async def _handle_owner_inbound(
+        self,
+        session: AsyncSession,
+        business: BusinessConfig,
+        conversation: Conversation,
+        job: Job,
+        message: InboundMessage,
+        text: str | None,
+    ) -> None:
+        if text is None:
+            await self._send_direct(
+                business,
+                message.from_,
+                "Por enquanto, só consigo ler mensagens de texto por aqui.",
+            )
+            await mark_done(session, job)
+            return
+
+        if self._llm is None:
+            await mark_failed(session, job, error="llm_not_configured")
+            logger.error("worker_missing_llm_owner", job_id=job.id)
+            return
+
+        agent = Agent(llm=self._llm, settings=self._settings)
+        try:
+            result = await agent.run(
+                session=session,
+                calendar=self._calendar,
+                business=business,
+                conversation=conversation,
+                wa_id=message.from_,
+                user_text=text,
+                role="owner",
+            )
+        except BudgetExceeded:
+            await self._send_direct(
+                business,
+                message.from_,
+                "O limite diário de LLM foi atingido. Tente novamente mais tarde.",
+            )
+            await mark_done(session, job)
+            return
+        except LLMError as exc:
+            retryable = exc.retryable and job.attempts < self._settings.worker_max_attempts
+            await mark_failed(
+                session,
+                job,
+                error="llm_error",
+                retry_in=self._retry_delay(job) if retryable else None,
+            )
+            logger.warning(
+                "worker_llm_error_owner",
+                job_id=job.id,
+                business_slug=job.business_slug,
+                retryable=retryable,
+            )
+            return
+
+        if result.reply:
+            try:
+                await enqueue_outbound(
+                    session,
+                    business_slug=business.slug,
+                    wa_id=message.from_,
+                    message=TextOutbound(body=result.reply),
+                    dedupe_key=f"owner-reply:{message.id}",
+                )
+            except WindowClosedError:
+                await mark_failed(session, job, error="window_closed")
+                return
+        elif result.handoff_reason:
+            await self._send_direct(
+                business,
+                message.from_,
+                "Não consegui concluir essa operação. Tente de novo ou use o painel.",
+            )
+
+        await mark_done(session, job)
+        logger.info(
+            "worker_owner_processed",
+            job_id=job.id,
+            business_slug=business.slug,
         )
 
     async def _handoff(
